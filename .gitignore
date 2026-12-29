@@ -1,20 +1,37 @@
-.DS_Store
-.local/
-*.bak
-node_modules/
+# Unity generated
+[Ll]ibrary/
+[Tt]emp/
+[Oo]bj/
+[Bb]uild/
+[Bb]uilds/
+[Ll]ogs/
+[Uu]ser[Ss]ettings/
+MemoryCaptures/
+Recordings/
+*.pidb.meta
+*.pdb.meta
+*.mdb.meta
+*.apk
+*.aab
+*.unitypackage
+*.app
+crashlytics-build.properties
 
-# Unity generated / local files inside Runner/
-Runner/Library/
+# Local IDE / NuGet / temp caches
+.local/
+Runner/.local/
+Runner/.nuget/
 Runner/Temp/
-Runner/Obj/
+Runner/Library/
 Runner/Logs/
-Runner/UserSettings/
-Runner/Builds/
-Runner/Build/
-Runner/MemoryCaptures/
-Runner/Recordings/
-Runner/.idea/
-Runner/.vscode/
+Runner/Obj/
 Runner/*.csproj
 Runner/*.sln
 Runner/*.slnx
+.idea/
+.DS_Store
+__pycache__/
+*.log
+
+# Raw large intermediate downloads (imported Unity assets live inside Runner/Assets/)
+AnimatedModels/

@@ -25,34 +25,34 @@ Shader "Front/Dusk"
    }
    half4 frag(Varyings i):SV_Target{
        float3 d=normalize(i.dir);
-       // Layered overcast stormy Normandy cloud deck
-       float2 p=d.xz/(abs(d.y)+0.22)*1.35 + float2(0.4, -0.2);
+       // Brighter dramatic Normandy overcast cloud deck with crisp horizon break
+       float2 p=d.xz/(abs(d.y)+0.24)*1.28 + float2(0.45, -0.15);
        float n=0, a=.52;
-       for(int k=0;k<5;k++){ n+=a*noise(p); p=p*2.08+float2(1.7,2.3); a*=.5; }
-       float2 ph=d.xy*float2(4.2,9.0);
+       for(int k=0;k<5;k++){ n+=a*noise(p); p=p*2.05+float2(1.7,2.3); a*=.5; }
+       float2 ph=d.xy*float2(3.8,8.5);
        float nh=0.55*noise(ph)+0.3*noise(ph*2.1+3.0)+0.15*noise(ph*4.3);
-       float cloud=lerp(nh,n,smoothstep(.04,.35,abs(d.y)));
+       float cloud=lerp(nh,n,smoothstep(.04,.32,abs(d.y)));
 
-       // Cool slate overcast base -> pale steel horizon break
-       float3 zenith=float3(0.24,0.29,0.36);
-       float3 midSky=float3(0.38,0.44,0.50);
-       float3 horizon=float3(0.62,0.68,0.73);
-       float hFade=smoothstep(-0.04,0.24,d.y);
-       float zFade=smoothstep(0.18,0.65,d.y);
+       // Luminous cool silver-blue horizon -> crisp slate overcast zenith
+       float3 zenith=float3(0.32,0.40,0.50);
+       float3 midSky=float3(0.50,0.58,0.66);
+       float3 horizon=float3(0.76,0.82,0.87);
+       float hFade=smoothstep(-0.04,0.22,d.y);
+       float zFade=smoothstep(0.16,0.65,d.y);
        float3 sky=lerp(horizon,midSky,hFade);
        sky=lerp(sky,zenith,zFade);
 
-       // Dark storm cloud bellies
-       float3 darkCloud=float3(0.15,0.18,0.22);
-       float3 lightCloud=float3(0.56,0.62,0.67);
-       float cMix=smoothstep(0.28,0.76,cloud);
-       sky=lerp(sky,lerp(darkCloud,lightCloud,smoothstep(0.75,0.22,cloud)),cMix*0.82);
+       // Rich sculpted storm cloud undersides with bright silver rims
+       float3 darkCloud=float3(0.24,0.29,0.36);
+       float3 lightCloud=float3(0.72,0.78,0.84);
+       float cMix=smoothstep(0.26,0.74,cloud);
+       sky=lerp(sky,lerp(darkCloud,lightCloud,smoothstep(0.74,0.20,cloud)),cMix*0.76);
 
-       // Subtle pale break behind the center-left ocean horizon
-       float breakGlow=pow(saturate(dot(d,normalize(float3(-0.18,0.08,1.0)))),8.0);
-       sky+=float3(0.16,0.19,0.22)*breakGlow*(1.0-smoothstep(0.05,0.38,d.y));
+       // Subtle warm-silver coastal sun break behind the ocean horizon
+       float breakGlow=pow(saturate(dot(d,normalize(float3(-0.22,0.11,1.0)))),6.0);
+       sky+=float3(0.24,0.25,0.27)*breakGlow*(1.0-smoothstep(0.06,0.44,d.y));
 
-       return half4(pow(max(sky,0.001),2.2),1);
+       return half4(pow(max(sky,0.001),2.05),1);
    }
    ENDHLSL
   }

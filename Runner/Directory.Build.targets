@@ -1,0 +1,16 @@
+<Project>
+  <!-- Unity writes RestoreProjectStyle=None. C# Dev Kit needs an assets file
+       for each generated project even when it has no NuGet dependencies. -->
+  <PropertyGroup Condition="'$(RestoreProjectStyle)' == 'None' and ('$(MSBuildProjectName)' == 'Assembly-CSharp' or '$(MSBuildProjectName)' == 'Assembly-CSharp-Editor')">
+    <RestoreProjectStyle>PackageReference</RestoreProjectStyle>
+  </PropertyGroup>
+
+  <!-- The Plastic SCM editor integration targets .NET Framework. Keep its
+       System.Net.Http dependency out of the netstandard player project. -->
+  <Target Name="ExcludePlasticEditorFromPlayer" BeforeTargets="ResolveAssemblyReferences"
+          Condition="'$(MSBuildProjectName)' == 'Assembly-CSharp' and '$(TargetFramework)' == 'netstandard2.1'">
+    <ItemGroup>
+      <Reference Remove="Unity.PlasticSCM.Editor;Unity.PlasticSCM.Editor.Assistant" />
+    </ItemGroup>
+  </Target>
+</Project>
