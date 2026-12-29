@@ -652,7 +652,7 @@ public class FrontHud : MonoBehaviour
         var exitTxt = MakeText("ExitBoardTxt", exitBtn.transform, "EXIT  (B)", 14, TextAnchor.MiddleCenter, ColGunmetalDark, FontStyle.Bold);
         Stretch(exitTxt.rectTransform);
 
-        var tip = MakeText("BoardTip", boardRoot.transform, "WebGL dual-screen: open  board.html  on Monitor 2  (BroadcastChannel: dont-bite-booth)", 12, TextAnchor.LowerCenter, ColMuted, FontStyle.Normal);
+        var tip = MakeText("BoardTip", boardRoot.transform, "Built-in Booth Leaderboard  •  Saves Top 5 locally for both modes", 12, TextAnchor.LowerCenter, ColMuted, FontStyle.Normal);
         Anchor(tip.rectTransform, new Vector2(0, 0), new Vector2(1, 0), new Vector2(.5f, 0), new Vector2(0, 18), new Vector2(-40, 20));
         boardRoot.SetActive(false);
     }
@@ -697,7 +697,7 @@ public class FrontHud : MonoBehaviour
             "Release SPACE  or  Left-Click   —   Peek & fire (6-round magazine)",
             "R   —   Reload magazine (1.25s)   •   Z   —   Toggle zoomed ADS scope",
             "V   —   Free Cam Spectator  (WASD Fly • Drag Mouse • Q/E Height • Shift Fast)",
-            "B   —   Booth Leaderboard View  (plus Web/board.html second-screen sync)",
+            "B   —   In-Game Booth Leaderboard  (75s Booth & 150s Competitive Top 5)",
             "Mobile / Touch   —   Hold Duck button, tap enemies to fire, tap Reload"
         };
         for (int i = 0; i < rows.Length; i++)

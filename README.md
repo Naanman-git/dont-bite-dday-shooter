@@ -3,7 +3,7 @@
 > **Cloud9 × JetBrains: Sky's The Limit Hackathon 2026 — Category 3: Event Mini Game**
 > **Built with Unity 6 (URP / WebGL) & JetBrains Rider 2026.3.2.1**
 
-**[▶ Play Live (WebGL)](https://naanman-git.github.io/dont-bite-dday-shooter/)** · **[Booth Leaderboard (`board.html`)](https://naanman-git.github.io/dont-bite-dday-shooter/board.html)** · **[GitHub Repository](https://github.com/Naanman-git/dont-bite-dday-shooter)**
+**[▶ Play Live (WebGL)](https://naanman-git.github.io/dont-bite-dday-shooter/)** · **[GitHub Repository](https://github.com/Naanman-git/dont-bite-dday-shooter)**
 
 ![Don't Bite 3D Normandy beachfront cover-shooter gameplay](docs/media/gameplay.png)
 
@@ -26,7 +26,7 @@ One player takes cover behind a shell-damaged red-brick wall facing a Normandy c
 3. Pick **PLAY BOOTH • 1:15** (approachable kiosk mode) or **COMPETITIVE • 2:30** (strict aim, 15 enemies, tougher scoring).
 4. **Hold `Space` / `S` / Right-Click** to duck safely behind cover; **release or Left-Click** to peek and fire (`6`-round mag, `R` to reload, `Z` to zoom, `A`/`D` to strafe).
 5. Watch for the **red glint warning** before enemies fire—getting hit costs clock time and resets your streak!
-6. Press **`B`** (or open [`board.html`](https://naanman-git.github.io/dont-bite-dday-shooter/board.html) on a second monitor) for the live **Booth Leaderboard**, **`C`** for **Controls & Rules**, and **`V`** to fly around the **150m × 82m Normandy coast in Free Cam** while 8 AI skirmishers fight!
+6. Press **`B`** for the built-in **Booth Leaderboard** (showing both 75s Booth & 150s Competitive Top 5), **`C`** for **Controls & Rules**, and **`V`** to fly around the **150m × 82m Normandy coast in Free Cam** while 8 AI skirmishers fight!
 
 ---
 
@@ -60,7 +60,7 @@ Every player finishes with a strictly comparable fixed-length clock (no early de
 | Reload (`1.25s`) | `R` | Tap `Reload (R)` button |
 | Scope / ADS Zoom | `Z` | Tap `Zoom (Z)` button |
 | Controls & Rules | `C` | Tap `?` button |
-| Booth Board (`BroadcastChannel`) | `B` (or open `board.html`) | — |
+| Booth Board (In-Game) | `B` (or `BOARD` button) | — |
 | Free Cam Spectator | `V` (`WASD` fly, drag look, `Q`/`E`, `Shift`) | — |
 
 ---
@@ -93,4 +93,3 @@ Every player finishes with a strictly comparable fixed-length clock (no early de
 - `Runner/Assets/Plugins/WebGL/BoothSync.jslib` — WebGL `BroadcastChannel` bridge.
 - `Runner/Assets/Editor/WebGlBuilder.cs` — 1-click WebGL exporter targeting `docs/` for GitHub Pages.
 - `Tools/build-beach-props.cjs` — Procedural 3D prop & terrain builder generating all `.bytes` meshes under `Runner/Assets/Resources/Front/`.
-- `Web/board.html` — Standalone second-monitor booth leaderboard.

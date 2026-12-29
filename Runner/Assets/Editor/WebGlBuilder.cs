@@ -33,12 +33,6 @@ public static class WebGlBuilder
 
         if (summary.result == BuildResult.Succeeded)
         {
-            // Copy zero-Wi-Fi second-screen booth leaderboard next to index.html
-            string boardSrc = Path.Combine(repoRoot, "Web", "board.html");
-            string boardDst = Path.Combine(outDir, "board.html");
-            if (File.Exists(boardSrc))
-                File.Copy(boardSrc, boardDst, true);
-
             // Prevent GitHub Pages Jekyll from ignoring any files
             File.WriteAllText(Path.Combine(outDir, ".nojekyll"), "");
 
