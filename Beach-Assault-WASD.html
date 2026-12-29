@@ -1,0 +1,126 @@
+<!doctype html>
+<html><head><meta charset="utf-8">
+<title>Beach assault 3D scene preview</title>
+<meta name="claude:search" content="A moving 3D preview of a hold-and-release shooting game on a fictional war-torn beach. Hold to stay behind a brick wall and release to pop up and fire. Track health and ammo and reload while low-poly ships sail under a stormy sky past craters, damaged walls and fallen cables.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>
+:root{box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+html,body{margin:0;height:100%;overflow:hidden;background:#8d979c;touch-action:none;user-select:none;-webkit-user-select:none;font-family:system-ui,sans-serif}
+canvas{display:block}
+#msg{position:fixed;left:50%;bottom:calc(16px + env(safe-area-inset-bottom,0px));transform:translateX(-50%);background:#20262a;color:#fff;padding:10px 18px;border-radius:8px;white-space:nowrap;pointer-events:none}
+#msg{bottom:calc(76px + env(safe-area-inset-bottom,0px));white-space:normal;width:max-content;max-width:80vw;text-align:center}
+.hud{position:fixed;top:calc(12px + env(safe-area-inset-top,0px));background:#20262a;color:#fff;padding:8px 10px;border-radius:8px;width:38vw;max-width:220px;font-size:14px}
+.hud meter{width:100%;height:14px}
+#rl{position:fixed;right:12px;bottom:calc(16px + env(safe-area-inset-bottom,0px));font:inherit;padding:12px 18px;border-radius:8px;border:2px solid #fff;background:#20262a;color:#fff}
+#am{position:fixed;left:12px;bottom:calc(16px + env(safe-area-inset-bottom,0px));background:#20262a;color:#fff;padding:14px 16px;border-radius:8px}
+</style></head><body>
+<div id="msg" aria-live="polite">W peek · S duck · A/D move · Hold Space or click and release to fire</div>
+<div class="hud" style="left:12px">Your health <span id="ht">100</span><meter id="hm" min="0" max="100" low="35" high="65" optimum="100" value="100"></meter></div>
+<div class="hud" style="right:12px">Enemy health <span id="et">100</span><meter id="em" min="0" max="100" low="35" high="65" optimum="100" value="100"></meter></div>
+<div id="am">Ammo 6 / 6</div><button id="rl">Reload (R)</button>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+const R=new THREE.WebGLRenderer({antialias:true});R.setPixelRatio(Math.min(devicePixelRatio,2));R.shadowMap.enabled=true;document.body.appendChild(R.domElement);
+const S=new THREE.Scene();const sk=document.createElement('canvas');sk.width=2;sk.height=256;const g2=sk.getContext('2d'),gr=g2.createLinearGradient(0,0,0,256);[[0,'#1d2228'],[.2,'#3c454d'],[.4,'#7b8489'],[1,'#6b7378']].forEach(a=>gr.addColorStop(...a));g2.fillStyle=gr;g2.fillRect(0,0,2,256);S.background=new THREE.CanvasTexture(sk);S.fog=new THREE.Fog('#727b80',24,72);
+const C=new THREE.PerspectiveCamera(55,1,.1,200);
+function size(){R.setSize(innerWidth,innerHeight);C.aspect=innerWidth/innerHeight;C.fov=C.aspect<1?78:55;C.updateProjectionMatrix()}
+addEventListener('resize',size);size();
+const sky=new THREE.HemisphereLight('#b9c4cc','#4d422f',.75);S.add(sky);
+const sun=new THREE.DirectionalLight('#c9d3dc',.55);sun.position.set(8,14,6);sun.castShadow=true;Object.assign(sun.shadow.camera,{left:-20,right:20,top:20,bottom:-20});S.add(sun);
+const M=c=>new THREE.MeshLambertMaterial({color:c,flatShading:true});
+function add(g,c,x,y,z,p=S){const m=new THREE.Mesh(g,c.isMaterial?c:M(c));m.position.set(x,y,z);m.castShadow=m.receiveShadow=true;p.add(m);return m}
+const box=(w,h,d)=>new THREE.BoxGeometry(w,h,d),cyl=(a,b,h,n=8)=>new THREE.CylinderGeometry(a,b,h,n),rock=r=>new THREE.DodecahedronGeometry(r,0),rnd=(a,b)=>a+Math.random()*(b-a);
+add(box(70,1,42),'#b29f7c',0,-.5,-6);
+// craters with raised rims and rubble
+[[-5,-4,1.6],[3.5,-6,1.1],[-1.5,-11,2],[7,-2,1.3],[-8,-13,1.4]].forEach(([x,z,r])=>{
+ add(new THREE.CircleGeometry(r,14),'#4f4232',x,.02,z).rotation.x=-Math.PI/2;
+ add(new THREE.TorusGeometry(r,.2,5,14),'#96815c',x,.03,z).rotation.x=-Math.PI/2;
+ for(let i=0;i<9;i++){const a=rnd(0,6.3);add(rock(rnd(.08,.25)),'#6f604a',x+Math.cos(a)*r*1.3,.1,z+Math.sin(a)*r*1.3)}});
+// player wall with broken top and holes
+for(let r=0;r<6;r++)for(let i=0;i<10;i++){if(r==5&&[1,2,6,9].includes(i)||r==4&&i==9)continue;
+ add(box(.56,.24,.4),['#8a4f3b','#7c4534','#965a44'][(i+r)%3],-4.2+i*.6+(r%2)*.3,.13+r*.26,3)}
+[[-3.4,.9],[-.4,.6],[.5,1.1]].forEach(([x,y])=>add(new THREE.CircleGeometry(.09,7),'#241a15',x,y,3.21));
+for(let i=0;i<14;i++)add(box(.3,.16,.2),'#7c4534',rnd(-4,1.5),.1,rnd(3.4,4.3)).rotation.set(rnd(0,1),rnd(0,3),0);
+// bunker with cracks and blast holes
+add(box(3.4,3.2,2),'#85877f',1.3,1.6,-9);add(box(3,3.2,2),'#7f8179',7,1.6,-9);add(box(2.2,1,2),'#85877f',4.1,.5,-9);add(box(2.2,1,2),'#85877f',4.1,2.7,-9);
+add(box(2.2,1.2,.2),'#1d2022',4.1,1.6,-9.8);add(box(9.4,.45,2.5),'#6c6e66',4,3.4,-9);
+[[.4,2.2],[2,.9],[7.6,2.4]].forEach(([x,y])=>{add(new THREE.CircleGeometry(.35,6),'#35362f',x,y,-7.98);
+ [0,2.2,4].forEach(a=>add(box(.9,.05,.02),'#35362f',x+Math.cos(a)*.6,y+Math.sin(a)*.6,-7.97).rotation.z=a)});
+// steel hedgehogs, sandbags
+[[-7,-7],[-3,-8],[9,-5],[-10,-2]].forEach(([x,z])=>[[.8,0,.6],[-.8,0,.6],[0,.9,-1]].forEach(a=>add(box(.18,2.4,.18),'#3d3533',x,.8,z).rotation.set(...a)));
+for(let r=0;r<2;r++)for(let i=0;i<4-r;i++)add(new THREE.SphereGeometry(.42,8,6),'#978662',5+i*.75+r*.35,.25+r*.38,-3).scale.set(1,.55,.7);
+// unmanned guns (scenery only)
+function gun(x,y,z){const g=new THREE.Group();g.position.set(x,y,z);S.add(g);add(cyl(.07,.07,1.4),'#26282a',-.7,.45,0,g).rotation.z=1.57;add(box(.6,.25,.25),'#33362f',.2,.45,0,g);[-.3,.3].forEach(d=>add(cyl(.04,.04,.6),'#26282a',.2,.2,d/2,g).rotation.x=-d)}
+gun(1.2,3.62,-8.4);gun(7.4,3.62,-8.4);gun(5.8,.75,-3);
+// broken poles and cables
+const poles=[[-6,-5,.25],[-2,-14,-.5],[10,-8,.15]];poles.forEach(([x,z,t])=>add(cyl(.12,.18,5),'#4b3a2a',x,2.3,z).rotation.z=t);
+function curve(p){return new THREE.TubeGeometry(new THREE.CatmullRomCurve3(p.map(a=>new THREE.Vector3(...a))),32,.045,5)}
+const hang=[[-7.2,4.6,-5],[9.6,4.7,-8]].map(([x,y,z],i)=>{const d=i?-1:1;const m=add(curve([[0,0,0],[.6*d,-1.6,.3],[1.3*d,-3.4,.6],[1.9*d,-4.1,1]]),'#161616',x,y,z);
+ const s=add(rock(.09),new THREE.MeshBasicMaterial({color:'#ffe27a'}),1.9*d,-4.1,1,m);return{m,s}});
+add(curve([[-2,.06,-2],[-.8,.06,-3.5],[1,.06,-2.8],[2.2,.06,-5],[4,.06,-4.6]]),'#161616',0,0,0);
+add(curve([[-6,.06,-5],[-4.5,.06,-2],[-6,.06,0],[-5,.06,2]]),'#222',0,0,0);
+// sea, landing craft, smoke, debris
+const sea=add(new THREE.PlaneGeometry(90,30,45,15),'#56707a',0,-.1,-42);sea.rotation.x=-Math.PI/2;sea.castShadow=false;
+const boats=[-16,-3,13].map((x,i)=>{const b=new THREE.Group();b.position.set(x,.5,-32-i*3);S.add(b);add(box(4,1,2.2),'#454e50',0,0,0,b);add(box(.9,1,1.6),'#394143',1.3,1,0,b);return b});
+const clouds=[];for(let i=0;i<28;i++){const m=add(new THREE.IcosahedronGeometry(1,1),new THREE.MeshBasicMaterial({color:['#2c333a','#444d55','#58626a'][i%3],transparent:true,opacity:.6,fog:false,depthWrite:false}),rnd(-45,45),rnd(11,22),rnd(-60,-45));m.scale.set(rnd(5,10),rnd(1,2.2),2);m.castShadow=false;clouds.push(m)}
+const smoke=[];for(let i=0;i<36;i++){const x=i<18?-5:8,m=add(rock(.5),new THREE.MeshLambertMaterial({color:'#4a4d4f',transparent:true}),x,0,i<18?-14:-12);m.castShadow=false;smoke.push({m,x,p:(i%18)/18})}
+const dust=[];for(let i=0;i<60;i++){const m=add(box(.04,.04,.04),'#5c5040',rnd(-10,10),rnd(0,5),rnd(-12,2));dust.push(m)}
+function soldier(c){const g=new THREE.Group();S.add(g);add(box(.6,.8,.4),c,0,.9,0,g);add(box(.5,.6,.35),'#3d402f',0,.25,0,g);add(new THREE.SphereGeometry(.24,10,8),'#c69a76',0,1.52,0,g);add(new THREE.SphereGeometry(.29,10,6,0,6.3,0,1.6),'#464d35',0,1.58,0,g);add(box(.1,.12,1.1),'#2d231a',.25,1.1,-.5,g);return g}
+const me=soldier('#4f6b8a');me.position.set(-1.6,0,4);const foe=soldier('#c2602f');
+const flash=add(rock(.22),new THREE.MeshBasicMaterial({color:'#ffd25a'}),0,0,0);flash.visible=false;
+const $=i=>document.getElementById(i),msg=$('msg');let hold=false,shot=-9,t=0,hp=100,ehp=100,ammo=6,rel=0,hurt=-9;
+function hud(){$('hm').value=hp;$('ht').textContent=hp;$('em').value=ehp;$('et').textContent=ehp;$('am').textContent=rel?'Reloading...':'Ammo '+ammo+' / 6'}
+function reload(){if(rel||ammo==6)return;rel=t+1.5;hold=false;msg.textContent='Reloading';hud()}
+$('rl').addEventListener('pointerdown',e=>e.stopPropagation());$('rl').onclick=e=>{reload();e.target.blur()};
+addEventListener('keydown',e=>{if(e.code=='KeyR')reload()});
+const movement = new Set();
+let peeking = false;
+addEventListener('keydown', event => {
+    if (event.metaKey || event.ctrlKey || event.altKey || event.repeat) return;
+    if (event.code === 'KeyW') peeking = true;
+    if (event.code === 'KeyS') peeking = false;
+    if (event.code === 'KeyA' || event.code === 'KeyD') movement.add(event.code);
+});
+addEventListener('keyup', event => movement.delete(event.code));
+addEventListener('blur', () => {
+    movement.clear();
+    hold = false;
+    peeking = false;
+});
+
+function movePlayer(dt, firing) {
+    const direction = Number(movement.has('KeyD')) - Number(movement.has('KeyA'));
+    const previous = me.position.x;
+    me.position.x = Math.max(-3.65, Math.min(1.05, previous + direction * 3.2 * dt));
+    const stride = Math.sign(me.position.x - previous);
+    const raised = firing || (peeking && !hold && !rel);
+    const blend = 1 - Math.exp(-16 * dt);
+    me.position.y += ((raised ? .75 : -.35) - me.position.y) * blend;
+    const yaw = Math.atan2(me.position.x + .25 - foe.position.x, me.position.z - foe.position.z);
+    me.rotation.y += (yaw - me.rotation.y) * blend;
+    me.rotation.z += (-stride * .14 - me.rotation.z) * blend;
+}
+const out=()=>{const k=t%5;return k>1&&k<1.6?.35:k>3&&k<4.4?1:0};
+function down(){if(rel)return;if(!ammo){msg.textContent='Out of ammo. Press Reload';return}hold=true;msg.textContent='Holding. Wait until they step fully out'}
+function up(){if(!hold)return;hold=false;shot=t;ammo--;if(out()==1){ehp-=25;msg.textContent='Hit';if(ehp<=0){ehp=100;msg.textContent='Enemy down. A new one steps up'}}else{hp-=20;hurt=t;msg.textContent=(out()?'You bit the fake':'Too early')+'. You took a hit';if(hp<=0){hp=ehp=100;ammo=6;msg.textContent='You are down. Starting over'}}if(!ammo)msg.textContent+='. Reload now';hud()}
+addEventListener('pointerdown',down);addEventListener('pointerup',up);addEventListener('pointercancel',()=>{hold=false});
+addEventListener('keydown',e=>{if(e.code=='Space'&&!e.repeat)down()});addEventListener('keyup',e=>{if(e.code=='Space')up()});
+foe.position.set(-2.6,0,-9);add(box(1.4,2.4,.8),'#77796f',-2.6,1.2,-8.2);
+const clock=new THREE.Clock();
+(function loop(){const dt=Math.min(clock.getDelta(),.05);t+=dt;
+ foe.position.x+=(-2.6+out()*1.35-foe.position.x)*Math.min(1,dt*12);
+ const firing=t-shot<.45;movePlayer(dt, firing);
+ flash.visible = t - shot < .12;
+ if (flash.visible) me.localToWorld(flash.position.set(.25, 1.1, -1.16));
+ const v=sea.geometry.attributes.position;for(let i=0;i<v.count;i++)v.setZ(i,Math.sin(v.getX(i)*.4+t*2)*.18+Math.sin(v.getY(i)*.7+t*1.4)*.15);v.needsUpdate=true;
+ if(rel&&t>=rel){rel=0;ammo=6;msg.textContent='Loaded. Hold to duck';hud()}
+ sky.color.set(t-hurt<.2?'#ff5a4a':'#b9c4cc');
+ clouds.forEach((c,i)=>{c.position.x+=dt*(.4+i%3*.25);if(c.position.x>50)c.position.x=-50});
+ boats.forEach((b,i)=>{b.position.x+=dt*(1.6+i*.6);if(b.position.x>32)b.position.x=-32;b.position.z=-30-i*4+Math.sin(t*.2+i)*3;b.position.y=.5+Math.sin(t*1.6+i*2)*.25;b.rotation.z=Math.sin(t+i)*.06});
+ smoke.forEach(s=>{const p=(s.p+t*.07)%1;s.m.position.x=s.x+p*3+Math.sin(p*9)*.4;s.m.position.y=p*9;s.m.scale.setScalar(.5+p*2.5);s.m.material.opacity=.6*(1-p)});
+ dust.forEach(d=>{d.position.x+=dt*2.5;d.position.y-=dt*.4;if(d.position.x>10||d.position.y<0){d.position.x=-10;d.position.y=rnd(1,5)}});
+ hang.forEach((h,i)=>{h.m.rotation.z=Math.sin(t*1.5+i*2)*.09;h.s.visible=Math.random()<.15});
+ const follow = (me.position.x + 1.6) * .82;
+ C.position.set(follow + Math.sin(t*.5)*.15,3.1+Math.sin(t*.8)*.05,8.2);C.lookAt(-1.35 + follow * .32,1.2,-5);
+ R.render(S,C);requestAnimationFrame(loop)})();
+</script></body></html>

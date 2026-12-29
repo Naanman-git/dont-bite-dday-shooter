@@ -1,0 +1,20 @@
+.DS_Store
+.local/
+*.bak
+node_modules/
+
+# Unity generated / local files inside Runner/
+Runner/Library/
+Runner/Temp/
+Runner/Obj/
+Runner/Logs/
+Runner/UserSettings/
+Runner/Builds/
+Runner/Build/
+Runner/MemoryCaptures/
+Runner/Recordings/
+Runner/.idea/
+Runner/.vscode/
+Runner/*.csproj
+Runner/*.sln
+Runner/*.slnx

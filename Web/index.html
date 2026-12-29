@@ -1,0 +1,219 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no"><title>Don't Bite • Coastal Front</title>
+<style>
+*{box-sizing:border-box;touch-action:none;user-select:none}body{margin:0;background:#272635;color:#fff8df;font:600 16px Arial,sans-serif;overflow:hidden}canvas,main,#glass{position:fixed;inset:0;width:100%;height:100%}#glass{pointer-events:none;background:radial-gradient(ellipse,transparent 48%,#0d090f66);mix-blend-mode:multiply}button,.plate{background:linear-gradient(#2f3438ee,#121619ed);color:inherit;border:1px solid #ffffff40;border-radius:6px;padding:12px 18px;font:inherit;box-shadow:0 3px 8px #0005}button{cursor:pointer;min-height:48px}button:hover,button:active,.gold{background:#f6bb58;color:#211c16}section{position:absolute;bottom:0;width:100%;padding:25vh 5vw 6vh;background:linear-gradient(transparent,#0c1014db 65%,#090d11);pointer-events:none}button{pointer-events:auto}h1{font:1000 clamp(42px,7vw,100px)/.98 Impact,Arial,sans-serif;letter-spacing:-.04em;margin:8px 0;text-shadow:0 4px 18px #0006}small{color:#ffc66c;letter-spacing:.22em;font-size:12px}p{font-weight:400;line-height:1.45;margin:12px 0 18px;text-shadow:0 2px 5px #000}nav,header,footer{display:flex;gap:8px;align-items:center;flex-wrap:wrap}header,footer{position:absolute;left:2%;right:2%;justify-content:space-between}header{top:3%}footer{bottom:3%}i{display:block;background:#191919;height:7px;margin-top:6px;border-radius:3px;overflow:hidden}b{display:block;background:#94bf73;height:100%}.plate{min-width:16vw;font-variant-numeric:tabular-nums;text-align:center}#note{position:absolute;top:18%;left:50%;transform:translateX(-50%);background:#171819bc;padding:7px 13px;border-radius:4px;text-align:center;pointer-events:none}#note:empty,[hidden]{display:none!important}#aim{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);border:1px solid #201710;width:6px;height:6px;border-radius:50%;background:white;pointer-events:none}#hurt{position:fixed;inset:0;pointer-events:none;box-shadow:inset 0 0 10vw #dc301b;opacity:0;transition:opacity .25s}#pad{display:none}@media(pointer:coarse){#pad{display:flex;gap:3px}#pad button{padding:8px;width:44px}}@media(max-width:700px){body{font-size:13px}.plate,button{padding:9px 10px}header,footer{gap:4px}section{padding-bottom:5vh}#note{width:max-content;max-width:88%}#pad button{width:34px}small{font-size:10px}}
+</style>
+<canvas id="world"></canvas><div id="glass"></div><div id="hurt"></div>
+<main id="play" hidden><header><div class="plate">You · <span id="hp"></span><i><b id="life"></b></i></div><div class="plate" id="clock"></div><div class="plate">Enemy · <span id="foehp"></span><i><b id="enemyLife"></b></i></div><button id="pause">Ⅱ</button></header><div id="note"></div><div id="aim" hidden></div>
+<footer><div id="pad"><button data-key="KeyA">←</button><button data-key="KeyW">↑</button><button data-key="KeyS">↓</button><button data-key="KeyD">→</button></div><button id="zoom">Zoom</button><button id="reload">Reload</button></footer></main>
+<section id="menu"><small id="tag">COASTAL FRONT　 /　 REACTION GAME</small><h1 id="title">DON’T BITE</h1><p id="info">Hold to duck. Release to fire when your opponent steps fully out.<br>Watch for the fake.</p><nav><button class="gold" id="booth">Booth　 2:30</button><button id="comp">Competitive　 4:00</button><button id="help">Controls</button><button id="resume" hidden>Resume</button></nav></section>
+<script src="front.js"></script><script src="three.min.js"></script><script>
+const T=THREE,$=id=>document.getElementById(id),v=(...args)=>new T.Vector3(...args);
+const renderer=new T.WebGLRenderer({canvas:$('world'),antialias:true});
+renderer.outputEncoding=T.sRGBEncoding;
+renderer.shadowMap.enabled=true;
+renderer.shadowMap.type=T.PCFSoftShadowMap;
+const scene=new T.Scene(),camera=new T.PerspectiveCamera(49,1,.04,100);
+scene.add(camera);
+function resize(){
+ renderer.setPixelRatio(Math.min(devicePixelRatio,1.65));
+ renderer.setSize(innerWidth,innerHeight,false);
+ camera.aspect=innerWidth/innerHeight;
+}
+resize();onresize=resize;
+scene.fog=new T.FogExp2(0x776672,.023);
+scene.add(new T.HemisphereLight(0xb8c9ff,0x8b7773,.38));
+const sun=new T.DirectionalLight(0xffcc93,1.31);
+sun.position.set(-4,6,3);sun.target.position.set(0,0,-5);
+scene.add(sun,sun.target);sun.castShadow=true;
+Object.assign(sun.shadow.camera,{left:-9,right:9,top:10,bottom:-10,near:.1,far:35});
+sun.shadow.mapSize.set(2048,2048);sun.shadow.normalBias=.003;sun.shadow.bias=-.00008;
+const rnd=(a,b)=>a+Math.random()*(b-a);
+function group(parent,x=0,y=0,z=0){
+ const g=new T.Group();parent.add(g);g.position.set(x,y,z);return g
+}
+const sky=new T.Mesh(new T.SphereGeometry(70,32,24),new T.ShaderMaterial({
+ side:T.BackSide,depthWrite:false,vertexShader:'varying vec3 p;void main(){p=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
+ fragmentShader:`varying vec3 p;
+ float hash(vec2 a){return fract(sin(dot(a,vec2(41.7,289.1)))*43758.54);}
+ float noise(vec2 a){vec2 i=floor(a),f=fract(a);f=f*f*(3.-2.*f);return mix(mix(hash(i),hash(i+vec2(1,0)),f.x),mix(hash(i+vec2(0,1)),hash(i+1.),f.x),f.y);}
+ void main(){vec3 d=normalize(p);vec2 uv=d.xy*vec2(5.,12.);float n=0.;float a=.56;for(int i=0;i<6;i++){n+=a*noise(uv);uv=uv*2.06+2.;a*=.5;}
+ vec3 col=mix(vec3(.88,.61,.44),vec3(.22,.29,.45),smoothstep(-.08,.44,d.y));
+ col=mix(col,vec3(.23,.21,.26)+.28*n,smoothstep(.38,.76,n)*.87);
+ col+=vec3(.53,.31,.12)*pow(max(dot(d,normalize(vec3(-.52,.18,-1.))),0.),24.);
+ gl_FragColor=vec4(col,1.);}`}));
+scene.add(sky);
+const maps = [null];
+for(const name of ['weave','post','wood','earth']){
+ const map=new T.TextureLoader().load(textures[name]);
+ map.wrapS=map.wrapT=T.RepeatWrapping;
+ map.anisotropy=Math.min(8,renderer.capabilities.getMaxAnisotropy());
+ maps.push(map);
+}
+// The WebGL and Unity loaders consume the same indexed mesh data.
+function model(name,parent){
+ const bytes=Uint8Array.from(atob(models[name]),char=>char.charCodeAt(0));
+ const words=new Uint32Array(bytes.buffer);
+ let cursor=1;
+ const part=group(parent);
+ for(let section=0;section<words[0];section++){
+   const surface=words[cursor++],color=words[cursor++];
+   const count=words[cursor++],length=words[cursor++];
+   const vertices=new T.InterleavedBuffer(new Float32Array(bytes.buffer,cursor*4,count*8),8);
+   cursor+=count*8;
+   const geo=new T.BufferGeometry();
+   geo.setAttribute('position',new T.InterleavedBufferAttribute(vertices,3,0));
+   geo.setAttribute('normal',new T.InterleavedBufferAttribute(vertices,3,3));
+   geo.setAttribute('uv',new T.InterleavedBufferAttribute(vertices,2,6));
+   geo.setIndex(new T.BufferAttribute(words.subarray(cursor,cursor+length),1));cursor+=length;
+   const map=maps[surface];
+   const tint=new T.Color(color);
+   tint.lerp(tint.clone().convertSRGBToLinear(),surface>1?.46:.87);
+   const material=new T.MeshStandardMaterial({color:tint,map,roughness:surface?.87:.52,
+     bumpMap:map,bumpScale:[0,.0014,.015,.021,.036][surface]});
+   const mesh=new T.Mesh(geo,material);
+   mesh.receiveShadow=mesh.castShadow=true;
+   part.add(mesh);
+ }
+ return part;
+}
+model('Trench',scene);
+const hero=model('Infantry',scene);
+const shoulders=group(hero,0,1.32,-.08);
+model('Arms',shoulders).position.set(0,-1.32,.08);
+const foe=hero.clone();scene.add(foe);
+foe.rotation.y=Math.PI;
+foe.children.at(-1).rotation.x=.82;
+const rim=new T.DirectionalLight(0xffbd73,.58);
+rim.position.set(1,3,-5);scene.add(rim);
+const gun=model('Rifle',camera);
+gun.position.set(0,-.106,-.62);
+const flash=new T.PointLight(0xff9922,0,4);scene.add(flash);
+const trails=[];
+for(let i=0;i<9;i++){
+ let m=new T.Mesh(cube,new T.MeshBasicMaterial({color:0xffe5a3}));scene.add(m);m.scale.set(.035,.035,1.5);m.position.set(rnd(-12,12),rnd(3,9),-17);m.rotation.order="ZYX";m.rotation.y=1.57;m.rotation.z=-.66;trails.push(m)
+}
+let mode='menu',seconds=150,time=0,ammo=30,hp=100,enemy=100,score=0,combo=0,hold=false,zoom=false,duck=false,side=0,load=0,shot=0,notice=0,cycle=0,fake=false,end=0,peek=0,now=0;
+const keys=new Set();
+let raise=0;
+function next(first=false){
+ cycle=0;fake=!first&&Math.random()<.45;
+ let progress=time/seconds;
+ peek=first?1.5:rnd(.6,2.2)*(1-progress*.5);
+ end=peek+(fake?.45-progress*.15:1.1-progress*.5)
+}
+function menu(state){
+ mode=state;hold=zoom=false;keys.clear();
+ $('menu').hidden=state==='game';$('play').hidden=state!=='game';
+ for(let k of ['booth','comp','help'])$(k).hidden=state==='paused';
+ $('resume').hidden=state!=='paused';
+}
+function begin(sec){
+ seconds=sec;time=side=load=shot=notice=combo=score=0;ammo=30;hp=enemy=100;duck=false;
+ next(true);menu('game');hud()
+}
+$('booth').onclick=()=>begin(150);$('comp').onclick=()=>begin(240);
+$('help').onclick=()=>{$('info').innerHTML='A / D move　 W peek　 S duck　 Z zoom　 R reload<br>Hold Space or touch the scene to hide. Release on a full peek.'};
+function pause(){if(mode!=='game')return;menu('paused');$('title').textContent='PAUSED';$('info').textContent='Your round is paused.'}
+$('pause').onclick=pause;$('resume').onclick=()=>menu('game');
+function finish(){
+ menu('score');let best=[];
+ try{let key='DontBite'+seconds;best=JSON.parse(localStorage.getItem(key)||'[]');best.push(score);best.sort((a,b)=>b-a);best=best.slice(0,5);localStorage.setItem(key,JSON.stringify(best))}catch{best=[score]}
+ $('title').textContent=score+' PTS';$('info').textContent='Top scores   '+best.join('   /   ');$('tag').textContent=seconds===150?'BOOTH RESULTS':'COMPETITIVE RESULTS'
+}
+function hud(){
+ $('hp').textContent=hp;$('foehp').textContent=enemy;
+ $('life').style.width=hp+'%';$('enemyLife').style.width=enemy+'%';
+ const t=Math.ceil(seconds-time);
+ $('clock').textContent=Math.floor(t/60)+':'+String(t%60).padStart(2,'0')+'　'+score+' pts';
+ $('reload').textContent=load>0?'Loading…':'Reload　'+ammo+'/30';
+ $('aim').hidden=!zoom;$('zoom').textContent=zoom?'Zoom out':'Zoom';
+}
+function reload(){if(ammo<30&&load<=0){hold=false;load=1.5}}
+function fire(){
+ if(!hold)return;hold=false;
+ if(mode!=='game'||load>0||ammo<3||shot>0)return;
+ ammo-=3;shot=.27;notice=.74;
+ let active=cycle>=peek&&cycle<end;
+ if(active&&!fake){
+ score+=100*Math.min(++combo,5)*(seconds-time<15?2:1);enemy-=25;
+ $('note').textContent='Hit   ×'+combo;
+ if(enemy<=0){enemy=100;score+=250;$('note').textContent='Enemy down   +250'}
+ next()
+ }else{
+ hp-=20;combo=0;$('note').textContent=active?'You bit the fake':'Missed';
+ $('hurt').style.opacity=1;setTimeout(()=>$('hurt').style.opacity=0,180);
+ if(hp<=0){hp=100;score=Math.max(0,score-200);$('note').textContent='Respawn   −200'}
+ }
+ hud()
+}
+$('reload').onclick=reload;$('zoom').onclick=()=>zoom=!zoom;
+function startHold(){if(mode==='game'&&ammo&&load<=0)hold=true}
+$('play').onpointerdown=e=>{
+ if(e.target.closest('button')||e.button!==0)return;
+ $('play').setPointerCapture(e.pointerId);startHold()
+};
+$('play').onpointerup=e=>{if($('play').hasPointerCapture(e.pointerId))fire()};
+$('play').onpointercancel=()=>hold=false;
+for(let btn of document.querySelectorAll('[data-key]')){
+ btn.onpointerdown=e=>{btn.setPointerCapture(e.pointerId);keys.add(btn.dataset.key);if(btn.dataset.key==='KeyW')duck=false;if(btn.dataset.key==='KeyS')duck=true};
+ btn.onlostpointercapture=()=>keys.delete(btn.dataset.key)
+}
+onkeydown=e=>{
+ if(e.repeat)return;
+ if(e.code==='Enter'&&mode==='menu')begin(150);
+ if(mode!=='game')return;
+ keys.add(e.code);
+ if(e.code==='Space'){e.preventDefault();startHold()}
+ if(e.code==='KeyZ')zoom=!zoom;
+ if(e.code==='KeyR')reload();
+ if(e.code==='KeyW')duck=false;
+ if(e.code==='KeyS')duck=true;
+ if(e.code==='Escape')pause()
+};
+onkeyup=e=>{keys.delete(e.code);if(e.code==='Space')fire()};
+onblur=pause;oncontextmenu=e=>e.preventDefault();
+onmousedown=e=>{if(e.button===2)keys.add('right')};
+onmouseup=e=>{if(e.button===2)keys.delete('right')};
+let last=performance.now();
+function frame(stamp){
+ const delta=Math.max(0,(stamp-last)/1000),dt=Math.min(.05,delta);last=stamp;now+=dt;
+ if(mode==='game'){
+ time+=delta;cycle+=dt;notice-=dt;shot-=dt;
+ if(time>=seconds)finish();
+ if(cycle>end+.35)next();
+ if(load>0&&(load-=dt)<=0)ammo=30;
+ side=Math.max(-.52,Math.min(.32,side+dt*1.55*(Number(keys.has('KeyD'))-Number(keys.has('KeyA')))));
+ if(notice<=0)$('note').textContent=load>0?'Reloading':!ammo?'Reload now':hold?'Release on a full peek':'';
+ hud()
+ }
+ const aiming=mode==='game'&&(zoom||keys.has('right'));
+ const k=1-Math.exp(-14*dt);
+ const standing=shot>0||(!hold&&!duck&&keys.has('KeyW'));
+ raise+=((standing?1:0)-raise)*(1-Math.exp(-23*dt));
+ const hidden=duck||hold;
+ const aspect=camera.aspect;
+ const shoulderX=Math.min(.84,.48*aspect+.256);
+ const distance=2.02+Math.max(0,1-aspect)*.67;
+ hero.position.x=shoulderX+side*.7-raise*(shoulderX+.065);
+ hero.position.z=.45;
+ hero.position.y+=((hidden?-.26:0)+.005*Math.sin(now*2)-hero.position.y)*k;
+ hero.rotation.y=(1-raise)*1.72+raise*.04;
+ hero.rotation.z=side*.14+(hidden?.25:.14)*(1-raise);
+ shoulders.rotation.x=.89*raise+(shot>0?.05*Math.sin(shot*70):0);
+ hero.visible=!aiming;gun.visible=aiming;
+ gun.position.z=-.62+(shot>0?.045*Math.sin(shot*35):0);
+ gun.rotation.z=load>0?-.56*Math.sin(load*Math.PI/1.5):0;
+ const active=cycle>=peek&&cycle<end;
+ foe.position.x+=((active?(fake?-.69:.01):-1.35)-foe.position.x)*Math.min(1,dt*28);
+ foe.position.z=-13.45;
+ camera.position.lerp(aiming?v(side+.13,1.53,-.93):v(side*.56,1.365,distance),k);
+ camera.lookAt(aiming?.015:1.15,aiming?1.34:1.56,-12);
+ camera.fov+=((aiming?20:Math.max(44,2*Math.atan(.399/aspect)*57.3))-camera.fov)*k;
+ camera.updateProjectionMatrix();
+ flash.position.copy(aiming?camera.localToWorld(v(0,-.08,-1.42)):hero.localToWorld(v(0,1.23,-1.17)));
+ flash.intensity=shot>0&&shot%.09>.045?3:0;
+ for(let m of trails){m.position.x+=dt*10;m.position.y-=dt*6;if(m.position.y<2.6)m.position.set(rnd(-14,-3),rnd(7,12),-17)}
+ renderer.render(scene,camera);requestAnimationFrame(frame)
+}
+camera.position.set(0,1.415,2.04);requestAnimationFrame(frame);
+</script></html>

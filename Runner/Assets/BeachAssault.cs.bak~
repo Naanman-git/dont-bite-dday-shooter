@@ -1,0 +1,280 @@
+using UnityEngine;
+using UnityEngine.InputSystem;
+using System.Collections.Generic;
+
+public partial class BeachAssault : MonoBehaviour
+{
+    readonly Dictionary<string, Material> paint = new();
+    readonly List<Transform> boats = new();
+    Transform player, enemy, flash;
+    Camera view;
+    float duration, elapsed, cycle, fakeAt, exposeAt, hideAt, reload, kick, damage, messageTime;
+    int rounds, health, opponent, points, streak, defeats;
+    bool playing, peek, charging, finished;
+    string message;
+    GUIStyle label;
+
+    [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
+    static void StartBeach()
+    {
+        if (UnityEngine.SceneManagement.SceneManager.GetActiveScene().name == "SampleScene")
+            new GameObject("Beach Assault").AddComponent<BeachAssault>();
+    }
+
+    Transform Block(Transform parent, Vector3 pos, Vector3 size, string color, PrimitiveType shape = PrimitiveType.Cube)
+    {
+        var item = GameObject.CreatePrimitive(shape);
+        Destroy(item.GetComponent<Collider>());
+        item.transform.SetParent(parent, false);
+        item.transform.localPosition = pos;
+        item.transform.localScale = size;
+        if (!paint.TryGetValue(color, out var material))
+        {
+            material = new Material(Shader.Find("Universal Render Pipeline/Lit"));
+            ColorUtility.TryParseHtmlString("#" + color, out var tint);
+            material.color = tint;
+            material.SetFloat("_Smoothness", .08f);
+            paint[color] = material;
+        }
+        item.GetComponent<Renderer>().sharedMaterial = material;
+        return item.transform;
+    }
+
+    Transform Soldier(string team)
+    {
+        var root = new GameObject("Soldier").transform;
+        Block(root,new(0,.85f,0),new(.62f,.78f,.4f),team);
+        Block(root,new(0,.9f,-.2f),new(.45f,.55f,.18f),"303C40");
+        Block(root,new(0,1.46f,0),new(.45f,.52f,.44f),"BE8461",PrimitiveType.Sphere);
+        Block(root,new(0,1.62f,0),new(.58f,.39f,.57f),"414D35",PrimitiveType.Sphere);
+        Block(root,new(0,1.5f,.05f),new(.58f,.04f,.59f),"283333");
+        foreach(int side in new[]{-1,1})
+        {
+            Block(root,new(side*.17f,.25f,0),new(.26f,.58f,.32f),"394341");
+            Block(root,new(side*.34f,1,.21f),new(.18f,.22f,.65f),team);
+        }
+        Block(root,new(.28f,1.14f,.58f),new(.13f,.15f,1),"20282A");
+        return root;
+    }
+
+    void Start()
+    {
+        view = Camera.main;
+        view.clearFlags = CameraClearFlags.SolidColor;
+        view.backgroundColor = new Color(.55f,.59f,.62f);
+        RenderSettings.fog = true;
+        RenderSettings.fogMode = FogMode.Linear;
+        RenderSettings.fogStartDistance = 13;
+        RenderSettings.fogEndDistance = 58;
+        RenderSettings.fogColor = view.backgroundColor;
+        Block(null,new(0,-.52f,5),new(90,1,30),"B4A784");
+        Block(null,new(0,-.38f,39),new(110,.5f,40),"386E80");
+        for(int row=0;row<6;row++)
+        for(int col=0;col<12;col++)
+        {
+            if(row==5 && col%4==0) continue;
+            Block(null,new(-3.45f+col*.61f+(row%2)*.16f,.125f+row*.25f,1),
+                new(.598f,.24f,.38f),(row+col)%3==0?"844535":"804737");
+        }
+        Block(null,new(-1.7f,1,11),new(2,2,.8f),"696D65");
+        foreach(int side in new[]{-1,1})
+        {
+            float x=side*7;
+            Block(null,new(x,1.3f,16),new(5,2.6f,3),"686D66");
+            Block(null,new(x,2,14.46f),new(3,.48f,.1f),"202729");
+            Block(null,new(x,2.8f,16),new(5.6f,.45f,3.6f),"515A55");
+            for(int i=0;i<4;i++)
+            {
+                var center=new Vector3(side*(3.8f+i),.57f,5+i*2);
+                foreach(int angle in new[]{-45,45})
+                    Block(null,center,new(.16f,2,.16f),"3A3532").rotation=Quaternion.Euler(0,20,angle);
+                Block(null,center,new(.16f,.16f,1.7f),"3A3532");
+            }
+            for(int i=0;i<8;i++)
+                Block(null,new(side*(2.8f+i%4*.78f),.19f+i/4*.35f,9),new(.9f,.46f,.67f),"948560",PrimitiveType.Sphere);
+            var ship=new GameObject("Landing craft").transform;
+            Block(ship,Vector3.zero,new(5,.8f,2),"344550");
+            Block(ship,new(0,.8f,0),new(1.5f,1,1),"566366");
+            Block(ship,new(.3f,1.7f,0),new(.1f,1.8f,.1f),"343E40");
+            boats.Add(ship);
+        }
+        Coast();
+        player=Soldier("47647F");
+        enemy=Soldier("DE5026");
+        enemy.rotation=Quaternion.Euler(0,180,0);
+        flash=Block(player,new(.28f,1.14f,1.16f),Vector3.one*.3f,"FFBC36",PrimitiveType.Sphere);
+        player.position=new(-1.6f,0,0);
+        ResetCycle();
+    }
+
+    void ResetCycle()
+    {
+        cycle=0;
+        fakeAt=Random.Range(.45f,1.1f);
+        exposeAt=fakeAt+Random.Range(.7f,1.7f);
+        hideAt=exposeAt+Mathf.Lerp(1.45f,.78f,elapsed/Mathf.Max(duration,1));
+    }
+
+    void Begin(int seconds)
+    {
+        duration=seconds;
+        elapsed=reload=kick=damage=messageTime=0;
+        points=streak=defeats=0;
+        health=opponent=100;
+        rounds=6;
+        charging=finished=peek=false;
+        playing=true;
+        player.position=new(-1.6f,0,0);
+        ResetCycle();
+    }
+
+    void Reload()
+    {
+        if(rounds==6 || reload>0) return;
+        charging=peek=false;
+        reload=1.5f;
+    }
+
+    bool Exposed => cycle>=exposeAt && cycle<hideAt;
+
+    void Fire()
+    {
+        if(!playing || rounds==0 || reload>0) return;
+        rounds--;
+        kick=.23f;
+        messageTime=.7f;
+        if(Exposed)
+        {
+            opponent-=25;
+            points+=100+10*streak++;
+            message="HIT";
+            if(opponent==0)
+            {
+                defeats++;
+                opponent=100;
+                message="OPPONENT DOWN";
+                ResetCycle();
+            }
+        }
+        else
+        {
+            damage=.28f;
+            streak=0;
+            health-=20;
+            message="MISSED";
+            if(health==0)
+            {
+                health=100;
+                points=Mathf.Max(0,points-200);
+                message="RESPAWN   −200";
+            }
+        }
+    }
+
+    void OnApplicationFocus(bool focused)
+    {
+        if(!focused) charging=peek=false;
+    }
+
+    void Update()
+    {
+        float dt=Time.deltaTime;
+        for(int i=0;i<boats.Count;i++)
+            boats[i].position=new(Mathf.Repeat(Time.time*.9f+22*i,44)-22,.26f+.13f*Mathf.Sin(Time.time+i),26+i*5);
+        Drift();
+        float move=0;
+        if(playing)
+        {
+            elapsed+=Time.unscaledDeltaTime;
+            if(elapsed>=duration)
+            {
+                playing=false;
+                finished=true;
+                charging=peek=false;
+                return;
+            }
+            cycle+=dt;
+            if(cycle>=hideAt+.3f) ResetCycle();
+            if(reload>0 && (reload-=dt)<=0) rounds=6;
+            var keys=Keyboard.current;
+            if(keys!=null)
+            {
+                if(keys.wKey.wasPressedThisFrame) peek=true;
+                if(keys.sKey.wasPressedThisFrame) peek=false;
+                move=(keys.dKey.isPressed?1:0)-(keys.aKey.isPressed?1:0);
+                if(keys.rKey.wasPressedThisFrame) Reload();
+                if(keys.spaceKey.wasPressedThisFrame && reload<=0) charging=true;
+                if(keys.spaceKey.wasReleasedThisFrame && charging)
+                {
+                    charging=false;
+                    Fire();
+                }
+            }
+        }
+        kick-=dt;
+        damage-=dt;
+        messageTime-=dt;
+        float x=Mathf.Clamp(player.position.x+move*dt*3.3f,-3,3);
+        float rise=kick>0 || (peek && !charging && reload<=0) ? .58f : -.26f;
+        float blend=1-Mathf.Exp(-18*dt);
+        player.position=new(x,Mathf.Lerp(player.position.y,rise,blend),0);
+        float offset=Exposed?1.62f:cycle>=fakeAt && cycle<fakeAt+.33f?.93f:0;
+        enemy.position=new(-1.7f+offset,0,12);
+        float yaw=Mathf.Atan2(enemy.position.x-x-.28f,12)*Mathf.Rad2Deg;
+        player.rotation=Quaternion.Slerp(player.rotation,Quaternion.Euler(0,yaw,-move*9),blend);
+        flash.gameObject.SetActive(kick>.14f);
+        view.fieldOfView=Mathf.Max(55,2*Mathf.Atan(.52f/view.aspect)*Mathf.Rad2Deg);
+        view.transform.position=new((x+1.6f)*.82f,3.1f,-4.2f);
+        view.transform.LookAt(new Vector3((x+1.6f)*.26f,1.2f,9));
+    }
+
+    void TextAt(Rect area,string text,int size)
+    {
+        label.fontSize=size;
+        GUI.Label(area,text,label);
+    }
+
+    void OnGUI()
+    {
+        label ??= new GUIStyle(GUI.skin.label){alignment=TextAnchor.MiddleCenter,fontStyle=FontStyle.Bold};
+        label.normal.textColor=Color.white;
+        float scale=Mathf.Min(Screen.width/650f,Screen.height/480f)*.9f;
+        GUI.matrix=Matrix4x4.Scale(new Vector3(scale,scale,1));
+        float width=Screen.width/scale, height=Screen.height/scale, mid=width/2;
+        if(!playing)
+        {
+            float top=height-185;
+            GUI.color=new Color(.04f,.09f,.13f,.86f);
+            GUI.DrawTexture(new Rect(0,top,width,185),Texture2D.whiteTexture);
+            GUI.color=Color.white;
+            TextAt(new Rect(0,top+4,width,55),finished?$"{points} POINTS   /   {defeats} DOWN":"BEACH ASSAULT",34);
+            TextAt(new Rect(0,top+51,width,35),"W  Peek     S  Duck     A / D  Move     R  Reload",18);
+            TextAt(new Rect(0,top+80,width,35),"Hold Space or press the beach to duck. Release to fire past the fake.",16);
+            if(GUI.Button(new Rect(mid-245,top+119,235,55),"BOOTH   2:30")) Begin(150);
+            if(GUI.Button(new Rect(mid+10,top+119,235,55),"COMPETITIVE   4:00")) Begin(240);
+            return;
+        }
+        Meter(12,"YOUR HEALTH",health);
+        Meter(width-202,"ENEMY HEALTH",opponent);
+        int time=Mathf.CeilToInt(duration-elapsed);
+        Color ink=new Color(.06f,.1f,.12f,.9f);
+        Panel(new Rect(mid-86,12,172,42),ink);
+        TextAt(new Rect(mid-86,12,172,42),$"{time/60}:{time%60:00}    {points} PTS",17);
+        string hint=messageTime>0?message:charging?"Release to fire":peek?"W   Peeking     S   Duck":"Hold to duck, release to fire";
+        Panel(new Rect(mid-158,height-65,316,48),damage>0?new Color(.55f,.12f,.06f,.95f):ink);
+        TextAt(new Rect(mid-158,height-65,316,48),hint,18);
+        Panel(new Rect(14,height-65,130,48),ink);
+        TextAt(new Rect(14,height-65,130,48),$"Ammo  {rounds} / 6",17);
+        Rect button=new(width-144,height-65,130,48);
+        Panel(button,ink);
+        if(GUI.Button(button,reload>0?"Reloading…":"Reload (R)",label)) Reload();
+        var input=Event.current;
+        if(input.type==EventType.MouseDown && input.button==0 && !button.Contains(input.mousePosition) && reload<=0)
+            charging=true;
+        if(input.type==EventType.MouseUp && input.button==0 && charging)
+        {
+            charging=false;
+            Fire();
+        }
+    }
+}
