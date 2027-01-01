@@ -58,9 +58,12 @@ public partial class DontBite : MonoBehaviour
     static extern void BoothPublishState(string json);
     [System.Runtime.InteropServices.DllImport("__Internal")]
     static extern int BoothIsBoardMode();
+    [System.Runtime.InteropServices.DllImport("__Internal")]
+    static extern void BoothCopyText(string text);
 #else
     static void BoothPublishState(string json) { }
     static int BoothIsBoardMode() => 0;
+    static void BoothCopyText(string text) { }
 #endif
 
     sealed class SoldierRig
@@ -120,6 +123,27 @@ public partial class DontBite : MonoBehaviour
         public float aimBlend;
         public bool alive = true;
         public float respawnAt;
+        // Independent Whack-a-Mole pop state per cover lane
+        public bool isPeeking;
+        public bool isFake;
+        public bool isFastPop;
+        public float peekStart;
+        public float peekEnd;
+        public float nextPopAt;
+        public float nextShotAt;
+        public int shotsLeftThisPeek;
+        public bool glintPlayed;
+        public bool reactedThisPop;
+        public float peekOffsetX;
+    }
+
+    public struct EnemyBarState
+    {
+        public Vector2 screenPos;
+        public float hpFrac;
+        public bool hasArmor;
+        public bool isDanger;
+        public bool isFake;
     }
 
     // Keeps collider types from being stripped in WebGL builds.
@@ -149,11 +173,17 @@ public partial class DontBite : MonoBehaviour
     readonly List<SkirmishBot> skirmishBots = new List<SkirmishBot>();
     readonly List<AmbientTracer> skirmishTracers = new List<AmbientTracer>();
     readonly List<Transform> tracers = new List<Transform>();
+    readonly List<TrailRenderer> ambientTrails = new List<TrailRenderer>();
+    TrailRenderer incomingTrail, playerTrail;
+    DecalPoolManager decals;
+    Material trailMat;
     readonly List<EnemyUnit> enemies = new List<EnemyUnit>();
     readonly List<Transform> impactPuffs = new List<Transform>();
     readonly List<float> impactAges = new List<float>();
     int activeEnemyIdx;
-    int turnCursor;
+    int lastPoppedIdx = -1;
+    int sameLaneRun;
+    float nextDirectorPopAt;
 
     bool zoom, zoomToggle;
     readonly bool[] virtualPad = new bool[4];
@@ -161,12 +191,22 @@ public partial class DontBite : MonoBehaviour
     FrontAudio sfx;
     FrontHud hud;
 
-    float left, duration, peekStart, peekEnd, reloadEnd, stateTime, flashEnd, staggerEnd, damageFlash, timerPenaltyFlash;
+    float left, duration, reloadEnd, stateTime, flashEnd, staggerEnd, damageFlash, timerPenaltyFlash;
     float hitMarkerTimer, incomingProgress = -1f, playerTracerProgress = -1f, killFlash, hitStopTimer;
-    bool hitMarkerCrit, glintPlayedThisPeek, enemyShotThisPeek;
+    bool hitMarkerCrit;
     Vector3 incomingFrom, incomingTo, playerTracerFrom, playerTracerTo;
-    int score, baseScore, streakBonusTotal, bestStreak, speedBonus, eliminatedCount, streak, health, enemyHealth, ammo, lastRank = -1;
-    bool fake, holding, hasFiredOnce, clearedAll;
+    int score, baseScore, streakBonusTotal, pendingStreakBonus, bestStreak, speedBonus, eliminatedCount, streak, health, enemyHealth, ammo, lastRank = -1;
+    // Per-round Mission Debrief telemetry
+    int shotsFired, shotsHit, headshots, armorCracked, hitsTaken, baitedCount;
+    float timeLostToHits, reactionSum, bestReaction;
+    int reactionCount;
+    bool recAccuracy, recHeadshots, recReaction, recCombo, isNewChampion;
+    int styleAim, styleSpeed, styleNerve;
+    int rankBadgeIdx;
+    bool canChooseBranch;
+    string serviceBranch = "Army";
+    string rankLetter = "E", rankTitle = "Private", coachingTip = "", playStyleName = "Trooper", playStyleDesc = "";
+    bool holding, hasFiredOnce, clearedAll;
     float clearTime;
     string message = "";
     Vector2 aimScreenPos;
@@ -305,8 +345,8 @@ public partial class DontBite : MonoBehaviour
     public bool IsHolding => holding;
     public bool IsDucking => IsDuckActive;
     public bool HasFiredOnce => hasFiredOnce;
-    public bool IsEnemyExposed => PeekActive && !fake;
-    public bool IsDangerTelegraph => state == GameState.Play && PeekActive && !fake && Time.time >= peekEnd - (IsCompetitive ? .38f : .58f) && !enemyShotThisPeek;
+    public bool IsEnemyExposed => AnyEnemyExposed();
+    public bool IsDangerTelegraph => AnyEnemyTelegraphing();
     public string StatusMessage => message;
     public float DamagePulse => damageFlash;
     public float TimerPenaltyPulse => timerPenaltyFlash;
@@ -317,19 +357,134 @@ public partial class DontBite : MonoBehaviour
     public Vector2 AimScreenPos => aimScreenPos;
     public float ScoreElapsed => state == GameState.Score ? Time.time - stateTime : 0f;
     public int LastScoreRank => lastRank;
+    public float MoveSpeedNormalized => Mathf.Clamp01(Mathf.Abs(playerMoveVel));
+    // Debrief readout properties
+    public int ShotsFired => shotsFired;
+    public int ShotsHit => shotsHit;
+    public int AccuracyPct => shotsFired > 0 ? Mathf.RoundToInt(shotsHit * 100f / shotsFired) : 0;
+    public int Headshots => headshots;
+    public int ArmorCracked => armorCracked;
+    public int HitsTaken => hitsTaken;
+    public float TimeLostToHits => timeLostToHits;
+    public int BaitedCount => baitedCount;
+    public float AvgReaction => reactionCount > 0 ? reactionSum / reactionCount : 0f;
+    public float BestReaction => reactionCount > 0 ? bestReaction : 0f;
+    public bool RecAccuracy => recAccuracy;
+    public bool RecHeadshots => recHeadshots;
+    public bool RecReaction => recReaction;
+    public bool RecCombo => recCombo;
+    public bool IsNewChampion => isNewChampion;
+    public string RankLetter => rankLetter;
+    public string RankTitle => rankTitle;
+    public int RankBadgeIndex => rankBadgeIdx;
+    public bool CanChooseServiceBranch => canChooseBranch;
+    public string ServiceBranch => serviceBranch;
+    public static readonly string[] ServiceBranches = { "Army", "Navy", "Coast Guard", "Space Force", "Air Force" };
+
+    public void SetServiceBranch(string branch)
+    {
+        if (string.IsNullOrEmpty(branch)) return;
+        serviceBranch = branch;
+        PlayerPrefs.SetString("rank_branch", serviceBranch);
+        ApplyBranchRankTitle();
+    }
+
+    void ApplyBranchRankTitle()
+    {
+        if (rankBadgeIdx == 9)
+        {
+            rankTitle = serviceBranch switch
+            {
+                "Air Force" => "General of the Air Force",
+                "Navy" => "Fleet Admiral",
+                "Coast Guard" => "Admiral of the Coast Guard",
+                "Space Force" => "General of Space Force",
+                _ => "General of the Army"
+            };
+        }
+        else if (rankBadgeIdx == 8)
+        {
+            rankTitle = serviceBranch switch
+            {
+                "Navy" => "Admiral (4-Star)",
+                "Coast Guard" => "Admiral (4-Star)",
+                _ => "General (4-Star)"
+            };
+        }
+    }
+    public string CoachingTip => coachingTip;
+    public string PlayStyleName => playStyleName;
+    public string PlayStyleDesc => playStyleDesc;
+    public int StyleAim => styleAim;
+    public int StyleSpeed => styleSpeed;
+    public int StyleNerve => styleNerve;
+
+    public void CopyChallengeText()
+    {
+        string mode = IsCompetitive ? "Competitive 2:30" : "Booth 1:15";
+        string msg = $"Beat my {score:N0} (Rank {rankLetter} - {rankTitle}, {mode}) on Don't Bite! https://naanman-git.github.io/dont-bite-dday-shooter/";
+        GUIUtility.systemCopyBuffer = msg;
+        BoothCopyText(msg);
+    }
+
+    bool AnyEnemyExposed()
+    {
+        for (int i = 0; i < enemies.Count; i++)
+            if (enemies[i].alive && enemies[i].isPeeking && !enemies[i].isFake) return true;
+        return false;
+    }
+
+    bool IsUnitTelegraphing(EnemyUnit e)
+    {
+        if (state != GameState.Play || e == null || !e.alive || !e.isPeeking || e.isFake || e.shotsLeftThisPeek <= 0)
+            return false;
+        float window = IsCompetitive ? .50f : .78f;
+        return Time.time >= e.nextShotAt - window;
+    }
+
+    bool AnyEnemyTelegraphing()
+    {
+        for (int i = 0; i < enemies.Count; i++)
+            if (IsUnitTelegraphing(enemies[i])) return true;
+        return false;
+    }
+
+    public void GetVisibleEnemyStates(List<EnemyBarState> results)
+    {
+        results.Clear();
+        if (cam == null) return;
+        bool comp = IsCompetitive;
+        for (int i = 0; i < enemies.Count; i++)
+        {
+            var e = enemies[i];
+            if (!e.alive || !e.isPeeking) continue;
+            // Competitive Mode hides overhead chevron on fake bait pops!
+            if (comp && e.isFake) continue;
+            Vector3 sp = cam.WorldToScreenPoint(e.root.position + new Vector3(0f, 2.02f, 0f));
+            if (sp.z <= 0f) continue;
+            results.Add(new EnemyBarState
+            {
+                screenPos = new Vector2(sp.x, sp.y),
+                hpFrac = Mathf.Clamp01(e.hp / (float)ActiveEnemyMaxHp),
+                hasArmor = e.hasArmor,
+                isDanger = IsUnitTelegraphing(e),
+                isFake = e.isFake
+            });
+        }
+    }
 
     EnemyUnit ActiveEnemy => (activeEnemyIdx >= 0 && activeEnemyIdx < enemies.Count) ? enemies[activeEnemyIdx] : null;
 
     Vector3 GetActiveEnemyAimPoint()
     {
         var e = ActiveEnemy;
-        return e != null ? e.peekPos + new Vector3(0f, 1.32f, 0f) : new Vector3(-.75f, 1.32f, 10.2f);
+        return e != null ? e.peekPos + new Vector3(e.peekOffsetX, 1.32f, 0f) : new Vector3(-.75f, 1.32f, 10.2f);
     }
 
     public bool TryGetEnemyBarScreenPos(out Vector2 screenPos)
     {
         var e = ActiveEnemy;
-        if (e == null || cam == null || !PeekActive || !e.alive || (IsCompetitive && fake)) { screenPos = Vector2.zero; return false; }
+        if (e == null || cam == null || !e.isPeeking || !e.alive || (IsCompetitive && e.isFake)) { screenPos = Vector2.zero; return false; }
         Vector3 world = e.root.position + new Vector3(0f, 2.02f, 0f);
         Vector3 sp = cam.WorldToScreenPoint(world);
         if (sp.z <= 0f) { screenPos = Vector2.zero; return false; }
@@ -355,6 +510,15 @@ public partial class DontBite : MonoBehaviour
     public void StartCompetitive() { boardMode = false; Begin(CompetitiveSeconds); }
     public void ReturnToAttract() { state = GameState.Attract; PublishBoothState(true); }
     public void TriggerReload() => Reload();
+    public void RestartRound()
+    {
+        Time.timeScale = 1f;
+        hitStopTimer = 0f;
+        holding = false;
+        virtualDuck = false;
+        popupQueue.Clear();
+        Begin(duration > 0f ? duration : BoothSeconds);
+    }
     public void ToggleZoom() { if (state == GameState.Play) zoomToggle = !zoomToggle; }
     public void SetVirtualDuck(bool pressed) => virtualDuck = pressed;
     public void SetVirtualPad(int index, bool pressed)
@@ -375,6 +539,9 @@ public partial class DontBite : MonoBehaviour
         BuildScene();
         Coast();
         AddAtmosphere();
+
+        decals = gameObject.AddComponent<DecalPoolManager>();
+        decals.Initialize(bunkerRoot, brickWallRoot, null);
 
         sfx = gameObject.AddComponent<FrontAudio>();
         currentCallsign = SanitizeCallsign(PlayerPrefs.GetString("last_callsign", ""));
@@ -560,47 +727,39 @@ public partial class DontBite : MonoBehaviour
         // Extra autonomous AI skirmish squads fighting down the expanded Normandy flanks (visible in Free Cam & wide views!)
         BuildSkirmishSquads(playerPrefab, enemyPrefab);
 
-        // Warm rim lights over the 3 enemy positions so silhouettes read clearly in the storm
-        Vector3[] rims = { new Vector3(1.35f, 2.25f, 11.1f), new Vector3(-.75f, 2.15f, 8.9f), new Vector3(-2.45f, 2.15f, 7.1f) };
+        // Subtle neutral rim lights tight over the 3 enemy positions so silhouettes read cleanly without spilling onto sandbags
+        Vector3[] rims = { new Vector3(1.35f, 2.25f, 11.4f), new Vector3(-.75f, 2.15f, 9.5f), new Vector3(-2.45f, 2.15f, 7.6f) };
         for (int i = 0; i < rims.Length; i++)
         {
             var l = new GameObject("Enemy Rim " + i).AddComponent<Light>();
             l.transform.SetParent(transform, false);
             l.transform.position = rims[i];
-            l.range = 4.2f;
-            l.intensity = 2.8f;
-            l.color = i == 0 ? new Color(1f, .72f, .42f) : new Color(.92f, .86f, .78f);
+            l.range = 3.2f;
+            l.intensity = 1.6f;
+            l.color = new Color(.92f, .93f, .94f);
         }
 
-        // Ambient diagonal battlefield tracers
-        var tMat = GetTracerMaterial();
+        // Ambient diagonal battlefield tracers using tapered additive orange-white TrailRenderers
         for (int i = 0; i < 6; i++)
         {
-            var t = Shape(PrimitiveType.Cube, new Vector3(-10 + i * 4.5f, 4.8f + i % 3, 15 + i % 4), new Vector3(2.1f, .052f, .052f), new Color(1f, .88f, .52f));
-            var tracerRenderer = t.GetComponent<Renderer>();
-            tracerRenderer.sharedMaterial = tMat;
-            tracerRenderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
-            tracerRenderer.receiveShadows = false;
-            t.rotation = Quaternion.Euler(0, 0, -24);
-            tracers.Add(t);
+            var tr = MakeTracerTrail("AmbientTracer_" + i, new Color(1f, .92f, .70f, 1f), new Color(1f, .38f, .06f, 0f), .075f, .14f);
+            tr.transform.position = new Vector3(-10 + i * 4.5f, 4.8f + i % 3, 15 + i % 4);
+            tr.transform.rotation = Quaternion.Euler(0, 0, -24);
+            tracers.Add(tr.transform);
+            ambientTrails.Add(tr);
         }
 
-        // Dedicated incoming enemy suppression tracer + fast player shot tracer
-        incomingTracer = Shape(PrimitiveType.Cube, Vector3.zero, new Vector3(2.4f, .085f, .085f), new Color(1f, .45f, .2f));
-        var incMat = new Material(tMat);
-        incMat.SetColor("_BaseColor", new Color(1f, .62f, .28f, 1f));
-        incMat.SetColor("_EmissionColor", new Color(5.2f, 1.8f, .45f, 1f));
-        incomingTracer.GetComponent<Renderer>().sharedMaterial = incMat;
-        incomingTracer.GetComponent<Renderer>().shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+        // Dedicated incoming enemy suppression tracer + fast player shot tracer (tapered additive TrailRenderers!)
+        incomingTrail = MakeTracerTrail("IncomingTracer", new Color(1f, .94f, .76f, 1f), new Color(1f, .34f, .05f, 0f), .11f, .13f);
+        incomingTracer = incomingTrail.transform;
         incomingTracer.gameObject.SetActive(false);
 
-        playerTracer = Shape(PrimitiveType.Cube, Vector3.zero, new Vector3(1.9f, .055f, .055f), new Color(1f, .92f, .58f));
-        var ptMat = new Material(tMat);
-        ptMat.SetColor("_EmissionColor", new Color(5.0f, 3.6f, 1.1f, 1f));
-        playerTracer.GetComponent<Renderer>().sharedMaterial = ptMat;
-        playerTracer.GetComponent<Renderer>().shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+        playerTrail = MakeTracerTrail("PlayerTracer", new Color(1f, .97f, .86f, 1f), new Color(1f, .52f, .12f, 0f), .085f, .095f);
+        playerTracer = playerTrail.transform;
         playerTracer.gameObject.SetActive(false);
 
+        var ptMat = GetTracerMaterial();
+        var tMat = ptMat;
         // Lightweight pooled impact sparks/dust quads (WebGL-cheap)
         for (int i = 0; i < 6; i++)
         {
@@ -1015,7 +1174,10 @@ public partial class DontBite : MonoBehaviour
     void ResetRound(float seconds)
     {
         duration = left = seconds;
-        score = baseScore = streakBonusTotal = bestStreak = speedBonus = eliminatedCount = streak = 0;
+        score = baseScore = streakBonusTotal = pendingStreakBonus = bestStreak = speedBonus = eliminatedCount = streak = 0;
+        shotsFired = shotsHit = headshots = armorCracked = hitsTaken = baitedCount = reactionCount = 0;
+        timeLostToHits = reactionSum = bestReaction = 0f;
+        recAccuracy = recHeadshots = recReaction = recCombo = isNewChampion = false;
         clearedAll = false;
         clearTime = 0f;
         health = enemyHealth = 100;
@@ -1028,8 +1190,10 @@ public partial class DontBite : MonoBehaviour
         hasFiredOnce = false;
         for (int i = 0; i < virtualPad.Length; i++) virtualPad[i] = false;
         move = lift = 0f;
-        turnCursor = 0;
         activeEnemyIdx = 0;
+        lastPoppedIdx = -1;
+        sameLaneRun = 0;
+        nextDirectorPopAt = Time.time + 1.15f;
         foreach (var e in enemies)
         {
             e.hp = ActiveEnemyMaxHp;
@@ -1039,6 +1203,17 @@ public partial class DontBite : MonoBehaviour
             e.respawnAt = 0f;
             e.aimBlend = 0f;
             e.shootLockUntil = 0f;
+            e.isPeeking = false;
+            e.isFake = false;
+            e.isFastPop = false;
+            e.peekStart = 0f;
+            e.peekEnd = 0f;
+            e.nextPopAt = Time.time + Random.Range(.25f, .9f);
+            e.nextShotAt = float.MaxValue;
+            e.shotsLeftThisPeek = 0;
+            e.glintPlayed = false;
+            e.reactedThisPop = false;
+            e.peekOffsetX = 0f;
             e.root.gameObject.SetActive(true);
             e.root.position = e.hidePos;
             e.root.rotation = Quaternion.Euler(0f, e.hideYaw, 0f);
@@ -1048,9 +1223,6 @@ public partial class DontBite : MonoBehaviour
         }
         playerShootLockUntil = 0f;
         PlaySoldierState(playerAnimator, ref playerAnimState, "Crouch", 0f);
-        peekStart = Time.time + 1.1f;
-        peekEnd = peekStart + 1.75f;
-        fake = glintPlayedThisPeek = enemyShotThisPeek = false;
         popupQueue.Clear();
         if (incomingTracer != null) incomingTracer.gameObject.SetActive(false);
         if (playerTracer != null) playerTracer.gameObject.SetActive(false);
@@ -1061,70 +1233,195 @@ public partial class DontBite : MonoBehaviour
             : "Clear all 9 enemies fast for a speed bonus!";
     }
 
-    void NextPeek()
+    float PickSafeOffsetX(int laneIdx)
     {
-        float p = state == GameState.Play ? 1f - left / duration : 0f;
+        // Cover-safe lateral jitter so enemies never pop from the exact same pixel (zero wall clipping!)
+        if (laneIdx == 0) return Random.Range(-.45f, .45f); // Bunker concrete wing
+        if (laneIdx == 1) return Random.Range(-.62f, .62f); // Wide sandbag nest
+        return Random.Range(-.08f, .28f);                   // Brick wall edge peek
+    }
 
-        // Revive only enemies that still have spawns remaining (max 3 spawns each)
-        foreach (var e in enemies)
+    void StartEnemyPop(int idx, bool forceReal = false, float leadDelay = 0f)
+    {
+        if (idx < 0 || idx >= enemies.Count) return;
+        var e = enemies[idx];
+        if (!e.alive || e.spawnsLeft <= 0) return;
+
+        bool comp = IsCompetitive;
+        float p = state == GameState.Play ? Mathf.Clamp01(1f - left / duration) : 0f;
+        bool isFakePop = !forceReal && (Random.value < (comp ? .30f : .20f));
+        bool fastPop = !isFakePop && (Random.value < (comp ? .24f : .15f));
+
+        e.isPeeking = true;
+        e.isFake = isFakePop;
+        e.isFastPop = fastPop;
+        e.peekOffsetX = PickSafeOffsetX(idx);
+        e.peekStart = Time.time + leadDelay;
+        e.glintPlayed = false;
+        e.reactedThisPop = false;
+
+        if (isFakePop)
         {
+            e.shotsLeftThisPeek = 0;
+            e.peekEnd = e.peekStart + Random.Range(comp ? .52f : .65f, comp ? .75f : .92f);
+            e.nextShotAt = float.MaxValue;
+        }
+        else
+        {
+            bool burst = (state == GameState.Play) && (Random.value < (comp ? .24f : .12f));
+            e.shotsLeftThisPeek = burst ? 2 : 1;
+            float baseHold = Mathf.Lerp(comp ? 1.85f : 2.45f, comp ? 1.35f : 1.85f, p);
+            if (fastPop) baseHold *= .86f;
+            if (burst) baseHold += .70f;
+            e.peekEnd = e.peekStart + baseHold;
+            // First shot lands right before ducking (or earlier on a double-tap burst with a fresh glint before shot 2!)
+            e.nextShotAt = burst ? e.peekEnd - .72f : e.peekEnd - .05f;
+        }
+
+        if (idx == lastPoppedIdx) sameLaneRun++;
+        else { sameLaneRun = 1; lastPoppedIdx = idx; }
+        if (!isFakePop)
+        {
+            activeEnemyIdx = idx;
+            enemyHealth = e.hp;
+        }
+    }
+
+    int PickRandomIdleLane(int excludeIdx = -1, bool allowSameAsLast = true)
+    {
+        int count = 0;
+        int chosen = -1;
+        for (int i = 0; i < enemies.Count; i++)
+        {
+            var e = enemies[i];
+            if (!e.alive || e.spawnsLeft <= 0 || e.isPeeking || Time.time < e.nextPopAt) continue;
+            if (i == excludeIdx) continue;
+            if (!allowSameAsLast && i == lastPoppedIdx) continue;
+            count++;
+            if (Random.Range(0, count) == 0) chosen = i;
+        }
+        return chosen;
+    }
+
+    void UpdatePopDirector()
+    {
+        float p = state == GameState.Play ? Mathf.Clamp01(1f - left / duration) : 0f;
+        bool comp = IsCompetitive;
+        bool surge = state == GameState.Play && left <= 15f && left > 0f;
+
+        // 1. Revive defeated lanes after their respawn delay (if spawns left)
+        for (int i = 0; i < enemies.Count; i++)
+        {
+            var e = enemies[i];
             if (!e.alive && e.spawnsLeft > 0 && Time.time >= e.respawnAt)
             {
                 e.alive = true;
                 e.hp = ActiveEnemyMaxHp;
-                e.hasArmor = (e.spawnsLeft == 1); // Final spawn of every lane wears armored helmet!
+                e.hasArmor = (e.spawnsLeft == 1);
+                e.isPeeking = false;
+                e.nextPopAt = Time.time + Random.Range(.18f, .55f);
                 e.root.gameObject.SetActive(true);
                 e.root.position = e.hidePos;
             }
         }
 
-        // Sequential one-after-another turn order across still-active lanes only
-        bool found = false;
-        for (int step = 0; step < enemies.Count; step++)
+        // 2. Process active peeking enemies (fire shots on schedule, duck back down, trigger bait-and-swap!)
+        int activeReal = 0;
+        int activeTotal = 0;
+        for (int i = 0; i < enemies.Count; i++)
         {
-            int candidate = (turnCursor + step) % enemies.Count;
-            if (enemies[candidate].alive && enemies[candidate].spawnsLeft > 0)
+            var e = enemies[i];
+            if (!e.alive || !e.isPeeking) continue;
+            if (e.shotsLeftThisPeek > 0 && !e.isFake && Time.time >= e.nextShotAt)
             {
-                activeEnemyIdx = candidate;
-                turnCursor = (candidate + 1) % enemies.Count;
-                found = true;
-                break;
-            }
-        }
-        // If all remaining enemies are on short respawn delay, wait for the soonest one
-        if (!found)
-        {
-            float soonest = float.MaxValue;
-            int nextIdx = -1;
-            for (int i = 0; i < enemies.Count; i++)
-            {
-                if (enemies[i].spawnsLeft > 0 && enemies[i].respawnAt < soonest)
+                e.shotsLeftThisPeek--;
+                e.glintPlayed = false;
+                if (state == GameState.Play)
+                    TriggerEnemyShot(e, i);
+                if (e.shotsLeftThisPeek > 0)
                 {
-                    soonest = enemies[i].respawnAt;
-                    nextIdx = i;
+                    e.nextShotAt = Time.time + (comp ? .52f : .64f);
+                    if (e.peekEnd < e.nextShotAt + .10f) e.peekEnd = e.nextShotAt + .10f;
+                }
+                else
+                {
+                    e.nextShotAt = float.MaxValue;
                 }
             }
-            if (nextIdx >= 0)
+
+            if (Time.time >= e.peekEnd)
             {
-                activeEnemyIdx = nextIdx;
-                peekStart = soonest + .45f;
-                peekEnd = peekStart + Mathf.Lerp(1.85f, 1.25f, p);
-                fake = false;
-                glintPlayedThisPeek = enemyShotThisPeek = false;
+                bool wasFake = e.isFake;
+                e.isPeeking = false;
+                e.isFake = false;
+                e.shotsLeftThisPeek = 0;
+                e.nextShotAt = float.MaxValue;
+                e.glintPlayed = false;
+                e.nextPopAt = Time.time + Random.Range(comp ? .60f : .95f, comp ? 1.10f : 1.55f);
+
+                // Bait-and-swap ("Don't Bite"): gentler 38% chance with readable 0.48s lead-in delay
+                if (wasFake && state == GameState.Play && Random.value < .38f)
+                {
+                    int ambush = PickRandomIdleLane(i, true);
+                    if (ambush >= 0) StartEnemyPop(ambush, true, .48f);
+                }
+                continue;
             }
-            return;
+
+            activeTotal++;
+            if (!e.isFake) activeReal++;
         }
 
-        bool comp = IsCompetitive;
-        fake = Random.value < (comp ? .38f : .25f);
-        // Competitive mode: faster peek rhythm, tighter firing windows, higher bait pressure
-        peekStart = Time.time + Random.Range(comp ? .55f : .92f, comp ? .90f : 1.35f) * (1f - p * .25f);
-        peekEnd = peekStart + (fake ? (comp ? .42f : .50f) : Mathf.Lerp(comp ? 1.30f : 1.85f, comp ? .85f : 1.25f, p));
-        glintPlayedThisPeek = false;
-        enemyShotThisPeek = false;
+        // 3. First-timer-friendly Whack-a-Mole pacing (Booth: 1 -> 2 late; Comp: 1 -> 2 -> 3 in Final 15s!)
+        int maxConcurrent = 1;
+        if (state == GameState.Play)
+        {
+            if (comp)
+                maxConcurrent = surge ? 3 : (p < .35f ? 1 : 2);
+            else
+                maxConcurrent = surge ? 2 : (p < .55f ? 1 : (Random.value < Mathf.Lerp(.25f, .60f, p) ? 2 : 1));
+        }
+
+        if (activeTotal < maxConcurrent && Time.time >= nextDirectorPopAt)
+        {
+            // ~22% chance to double-cross re-peek the same lane (capped at 2 in a row)
+            bool allowSame = sameLaneRun < 2 && Random.value < .22f;
+            int pick = PickRandomIdleLane(-1, allowSame);
+            if (pick < 0) pick = PickRandomIdleLane(-1, true);
+            if (pick >= 0)
+            {
+                // Avoid spawning 2 fakes with zero real targets when player is waiting for action
+                bool forceReal = (activeReal == 0 && activeTotal >= 1);
+                StartEnemyPop(pick, forceReal, 0f);
+                activeTotal++;
+            }
+
+            // Calm, readable tempo with varied pauses so first-timers can track & shoot comfortably
+            float roll = Random.value;
+            if (activeTotal == 0)
+                nextDirectorPopAt = Time.time + (roll < .25f ? Random.Range(1.25f, 1.80f) : Random.Range(.55f, 1.05f));
+            else
+                nextDirectorPopAt = Time.time + (surge
+                    ? Random.Range(comp ? .45f : .65f, comp ? .80f : 1.08f)
+                    : Random.Range(comp ? .70f : .98f, comp ? 1.25f : 1.68f));
+        }
+
+        // Keep ActiveEnemy synced to a live visible real target for the top-right health bar
+        if (ActiveEnemy == null || !ActiveEnemy.alive || !ActiveEnemy.isPeeking || ActiveEnemy.isFake)
+        {
+            for (int i = 0; i < enemies.Count; i++)
+            {
+                if (enemies[i].alive && enemies[i].isPeeking && !enemies[i].isFake)
+                {
+                    activeEnemyIdx = i;
+                    enemyHealth = enemies[i].hp;
+                    break;
+                }
+            }
+        }
     }
 
-    bool PeekActive => Time.time >= peekStart && Time.time < peekEnd;
+    bool PeekActive => AnyEnemyExposed();
 
     bool IsPointerOverUi()
     {
@@ -1141,11 +1438,9 @@ public partial class DontBite : MonoBehaviour
         popupQueue.Enqueue(new PopupEvent { text = text, color = color, screenPos = new Vector2(sp.x, sp.y) });
     }
 
-    void TriggerEnemySuppression()
+    void TriggerEnemyShot(EnemyUnit e, int laneIdx)
     {
-        var e = ActiveEnemy;
-        if (state != GameState.Play || enemyShotThisPeek || fake || e == null || !e.alive) return;
-        enemyShotThisPeek = true;
+        if (state != GameState.Play || e == null || !e.alive || e.isFake) return;
         if (sfx != null) sfx.PlayEnemyShot();
         if (e.animator != null)
         {
@@ -1157,7 +1452,14 @@ public partial class DontBite : MonoBehaviour
         bool ducked = IsDuckActive;
         incomingTo = ducked ? new Vector3(-1.05f + move, 1.05f, -.22f) : cam.transform.position + cam.transform.forward * .9f;
         incomingProgress = 0f;
-        if (incomingTracer != null) incomingTracer.gameObject.SetActive(true);
+        if (incomingTracer != null)
+        {
+            incomingTracer.position = incomingFrom;
+            if (incomingTrail != null) incomingTrail.Clear();
+            incomingTracer.gameObject.SetActive(true);
+        }
+        if (laneIdx == 0 && bunkerRoot != null)
+            TriggerBunkerFlash(bunkerRoot.TransformPoint(new Vector3(-.65f, 2.15f, -1.78f)), 7.5f, .14f);
         SpawnMuzzleSparks(incomingFrom, (incomingTo - incomingFrom).normalized, 9, 10f, .42f);
 
         if (ducked)
@@ -1165,10 +1467,11 @@ public partial class DontBite : MonoBehaviour
             nearMissFlash = .85f;
             shakeAmt = Mathf.Max(shakeAmt, .45f);
             SpawnImpact(incomingTo);
+            if (decals != null) decals.SpawnImpact(incomingTo, Vector3.back, false);
             SpawnMuzzleSparks(incomingTo, (incomingFrom - incomingTo).normalized + Vector3.up * .4f, 10, 7.5f, .65f);
             if (sfx != null) sfx.PlayRicochet();
             SpawnPopup("RICOCHET!", new Color(.95f, .82f, .45f), incomingTo + Vector3.up * .25f);
-            message = "Safe! Brick wall blocked fire";
+            message = e.shotsLeftThisPeek > 0 ? "Safe! Stay ducked — follow-up shot!" : "Safe! Brick wall blocked fire";
         }
         else
         {
@@ -1179,7 +1482,10 @@ public partial class DontBite : MonoBehaviour
     void ApplyPlayerHit(string reason)
     {
         bool comp = IsCompetitive;
+        bool hadBank = pendingStreakBonus > 0;
+        int lostBank = pendingStreakBonus;
         streak = 0;
+        pendingStreakBonus = 0;
         health -= comp ? 25 : 20;
         float penalty = ActiveHitPenalty;
         bool fullStagger = health <= 0;
@@ -1195,6 +1501,8 @@ public partial class DontBite : MonoBehaviour
         }
 
         // Reduce remaining clock on every hit (directly pressures the Speed Bonus!)
+        hitsTaken++;
+        timeLostToHits += penalty;
         left = Mathf.Max(0f, left - penalty);
         timerPenaltyFlash = 1f;
         damageFlash = 1f;
@@ -1203,7 +1511,7 @@ public partial class DontBite : MonoBehaviour
 
         string pLabel = $"-{Mathf.RoundToInt(penalty)}s";
         message = fullStagger ? $"STAGGERED {pLabel} — RECOVER & KEEP GOING" : $"{reason} ({pLabel})";
-        SpawnPopup($"{pLabel}  STREAK RESET", new Color(1f, .34f, .26f), cam.transform.position + cam.transform.forward * 4f + Vector3.up * .4f);
+        SpawnPopup(hadBank ? $"{pLabel}  STREAK LOST (-{lostBank} BANK)" : $"{pLabel}  STREAK RESET", new Color(1f, .34f, .26f), cam.transform.position + cam.transform.forward * 4f + Vector3.up * .4f);
 
         if (left <= 0f)
         {
@@ -1257,21 +1565,17 @@ public partial class DontBite : MonoBehaviour
             return;
         }
 
-        // Update incoming & outgoing bullet tracers
+        // Update incoming & outgoing tapered TrailRenderer bullet tracers
         if (incomingProgress >= 0f && incomingTracer != null)
         {
             incomingProgress += dt * 5.8f;
-            incomingTracer.position = Vector3.Lerp(incomingFrom, incomingTo, incomingProgress);
-            incomingTracer.LookAt(incomingTo);
-            incomingTracer.Rotate(0f, 90f, 0f);
+            incomingTracer.position = Vector3.Lerp(incomingFrom, incomingTo, Mathf.Clamp01(incomingProgress));
             if (incomingProgress >= 1f) { incomingProgress = -1f; incomingTracer.gameObject.SetActive(false); }
         }
         if (playerTracerProgress >= 0f && playerTracer != null)
         {
             playerTracerProgress += dt * 11f;
-            playerTracer.position = Vector3.Lerp(playerTracerFrom, playerTracerTo, playerTracerProgress);
-            playerTracer.LookAt(playerTracerTo);
-            playerTracer.Rotate(0f, 90f, 0f);
+            playerTracer.position = Vector3.Lerp(playerTracerFrom, playerTracerTo, Mathf.Clamp01(playerTracerProgress));
             if (playerTracerProgress >= 1f) { playerTracerProgress = -1f; playerTracer.gameObject.SetActive(false); }
         }
 
@@ -1293,25 +1597,21 @@ public partial class DontBite : MonoBehaviour
                 aimScreenPos = pPos;
         }
 
-        // Sequential 3-enemy peek cycle
-        if (Time.time >= peekEnd)
-        {
-            if (state == GameState.Play && !fake && !enemyShotThisPeek && Time.time >= peekStart)
-                TriggerEnemySuppression();
-            NextPeek();
-        }
+        // Dynamic 3-cover Whack-a-Mole pop director (random order, double-cross, bait-and-swap, bursts!)
+        UpdatePopDirector();
 
-        // Pose all 3 enemies cleanly (arms drop to 0° when tucked behind cover -> ZERO clipping!)
+        // Pose all 3 enemies independently with safe lateral offsets (arms drop to 0° behind cover -> ZERO clipping!)
         for (int i = 0; i < enemies.Count; i++)
         {
             var e = enemies[i];
             if (!e.alive) continue;
-            bool isTurn = (i == activeEnemyIdx) && PeekActive;
-            float targetAim = isTurn ? (fake ? .35f : 1f) : 0f;
-            e.aimBlend = Mathf.Lerp(e.aimBlend, targetAim, 1f - Mathf.Exp(-dt * 12f));
+            bool isTurn = e.isPeeking && Time.time >= e.peekStart;
+            float targetAim = isTurn ? (e.isFake ? .35f : 1f) : 0f;
+            e.aimBlend = Mathf.Lerp(e.aimBlend, targetAim, 1f - Mathf.Exp(-dt * (e.isFastPop ? 11f : 8.5f)));
 
-            Vector3 targetPos = isTurn ? Vector3.Lerp(e.hidePos, e.peekPos, fake ? .48f : 1f) : e.hidePos;
-            e.root.position = Vector3.Lerp(e.root.position, targetPos, 1f - Mathf.Exp(-dt * 12f));
+            Vector3 popSpot = e.peekPos + new Vector3(e.peekOffsetX, 0f, 0f);
+            Vector3 targetPos = isTurn ? Vector3.Lerp(e.hidePos, popSpot, e.isFake ? .48f : 1f) : e.hidePos;
+            e.root.position = Vector3.Lerp(e.root.position, targetPos, 1f - Mathf.Exp(-dt * (e.isFastPop ? 11f : 8.5f)));
 
             Vector3 toPlayer = me.position - e.root.position;
             float aimYaw = Mathf.Atan2(toPlayer.x, toPlayer.z) * Mathf.Rad2Deg;
@@ -1328,28 +1628,32 @@ public partial class DontBite : MonoBehaviour
             if (e.headBone != null && e.headCollider != null)
                 e.headCollider.position = e.headBone.position + Vector3.up * .07f;
 
-            bool showGlint = isTurn && !fake && IsDangerTelegraph;
+            bool showGlint = IsUnitTelegraphing(e);
             if (e.glint != null)
             {
                 e.glint.gameObject.SetActive(showGlint);
                 if (showGlint)
                 {
                     e.glint.localScale = Vector3.one * (.20f + Mathf.PingPong(Time.time * 18f, .18f));
-                    if (!glintPlayedThisPeek)
+                    if (!e.glintPlayed)
                     {
-                        glintPlayedThisPeek = true;
+                        e.glintPlayed = true;
                         if (sfx != null) sfx.PlayGlint();
                     }
                 }
             }
         }
 
-        // Ambient diagonal sky tracers
-        foreach (var t in tracers)
+        // Ambient diagonal sky tracers (reset trail cleanly on wrap!)
+        for (int ti = 0; ti < tracers.Count; ti++)
         {
-            t.position += t.right * (dt * 20f);
+            var t = tracers[ti];
+            t.position += t.right * (dt * 22f);
             if (t.position.x > 16 || t.position.y < 2.2f)
+            {
                 t.position = new Vector3(Random.Range(-10f, 3f), Random.Range(5.2f, 9.6f), Random.Range(14f, 20f));
+                if (ti < ambientTrails.Count && ambientTrails[ti] != null) ambientTrails[ti].Clear();
+            }
         }
 
         if (state == GameState.Attract)
@@ -1365,8 +1669,8 @@ public partial class DontBite : MonoBehaviour
             zoom = false;
             playerMoveVel = Mathf.Lerp(playerMoveVel, 0f, 1f - Mathf.Exp(-10f * dt));
             Pose(false, true, 0);
-            if (typing) stateTime += dt;
-            else if (Time.time - stateTime > 10f) ReturnToAttract();
+            if (typing || (hud != null && hud.IsAutoReturnPaused)) stateTime += dt;
+            else if (Time.time - stateTime > 25f) ReturnToAttract();
             return;
         }
 
@@ -1452,9 +1756,9 @@ public partial class DontBite : MonoBehaviour
 
     void Fire(bool usePointerRay)
     {
-        var e = ActiveEnemy;
         if (state != GameState.Play || ammo <= 0 || reloadEnd > 0 || Time.time < flashEnd || IsStaggered) return;
         hasFiredOnce = true;
+        shotsFired++;
         ammo = Mathf.Max(0, ammo - 1);
         flashEnd = Time.time + .20f;
         recoilKick = 1.0f;
@@ -1468,49 +1772,87 @@ public partial class DontBite : MonoBehaviour
 
         bool hitBody = false;
         bool headshot = false;
-        Vector3 hitWorld = e != null ? e.root.position + Vector3.up * 1.3f : cam.transform.position + cam.transform.forward * 10f;
+        bool hitFakeBait = false;
+        EnemyUnit fakeUnit = null;
+        Vector3 hitWorld = cam.transform.position + cam.transform.forward * 14f;
         EnemyUnit hitUnit = null;
+        int hitLaneIdx = -1;
 
-        if (PeekActive && !fake && e != null && e.alive)
+        if (usePointerRay)
         {
-            if (usePointerRay)
+            Ray ray = cam.ScreenPointToRay(aimScreenPos);
+            if (Physics.Raycast(ray, out RaycastHit hit, 60f))
             {
-                Ray ray = cam.ScreenPointToRay(aimScreenPos);
-                if (Physics.Raycast(ray, out RaycastHit hit, 60f))
+                string n = hit.collider.gameObject.name;
+                if (n.StartsWith("EnemyHead_") || n.StartsWith("EnemyBody_"))
                 {
-                    string n = hit.collider.gameObject.name;
-                    if (n.StartsWith("EnemyHead_"))
+                    bool isHead = n.StartsWith("EnemyHead_");
+                    int idx = int.Parse(n.Substring(isHead ? "EnemyHead_".Length : "EnemyBody_".Length));
+                    if (idx >= 0 && idx < enemies.Count)
                     {
-                        int idx = int.Parse(n.Substring("EnemyHead_".Length));
-                        if (idx == activeEnemyIdx) { hitBody = headshot = true; hitWorld = hit.point; hitUnit = e; }
-                    }
-                    else if (n.StartsWith("EnemyBody_"))
-                    {
-                        int idx = int.Parse(n.Substring("EnemyBody_".Length));
-                        if (idx == activeEnemyIdx) { hitBody = true; hitWorld = hit.point; hitUnit = e; }
+                        var candidate = enemies[idx];
+                        if (candidate.alive && candidate.isPeeking)
+                        {
+                            hitWorld = hit.point;
+                            if (candidate.isFake)
+                            {
+                                hitFakeBait = true;
+                                fakeUnit = candidate;
+                            }
+                            else
+                            {
+                                hitBody = true;
+                                headshot = isHead;
+                                hitUnit = candidate;
+                                hitLaneIdx = idx;
+                            }
+                        }
                     }
                 }
-                else if (!IsCompetitive)
+            }
+            if (!hitBody && !hitFakeBait && !IsCompetitive)
+            {
+                // Generous magnetic assist in Booth Mode picks closest real peeking target within cone!
+                float bestDist = Screen.height * .16f;
+                for (int i = 0; i < enemies.Count; i++)
                 {
-                    // Generous magnetic assist in Booth Mode only (disabled in Competitive Mode!)
-                    Vector3 enemyScreen = cam.WorldToScreenPoint(e.root.position + Vector3.up * 1.25f);
+                    var candidate = enemies[i];
+                    if (!candidate.alive || !candidate.isPeeking || candidate.isFake) continue;
+                    Vector3 enemyScreen = cam.WorldToScreenPoint(candidate.root.position + Vector3.up * 1.25f);
+                    if (enemyScreen.z <= 0f) continue;
                     float dist = Vector2.Distance(aimScreenPos, new Vector2(enemyScreen.x, enemyScreen.y));
-                    if (enemyScreen.z > 0f && dist < Screen.height * .16f)
+                    if (dist < bestDist)
                     {
+                        bestDist = dist;
                         hitBody = true;
-                        hitUnit = e;
-                        Vector3 headScreen = cam.WorldToScreenPoint(e.root.position + Vector3.up * 1.56f);
+                        hitUnit = candidate;
+                        hitLaneIdx = i;
+                        hitWorld = candidate.root.position + Vector3.up * 1.3f;
+                        Vector3 headScreen = cam.WorldToScreenPoint(candidate.root.position + Vector3.up * 1.56f);
                         headshot = Vector2.Distance(aimScreenPos, new Vector2(headScreen.x, headScreen.y)) < Screen.height * .065f;
                     }
                 }
             }
-            else
-            {
-                hitBody = true;
-                hitUnit = e;
-                headshot = Random.value < .28f;
-            }
         }
+        else
+        {
+            // Non-pointer fire picks a real peeking enemy (preferring one about to shoot!)
+            for (int i = 0; i < enemies.Count; i++)
+            {
+                var candidate = enemies[i];
+                if (!candidate.alive || !candidate.isPeeking || candidate.isFake) continue;
+                if (hitUnit == null || IsUnitTelegraphing(candidate))
+                {
+                    hitUnit = candidate;
+                    hitLaneIdx = i;
+                    hitBody = true;
+                    hitWorld = candidate.root.position + Vector3.up * 1.3f;
+                }
+            }
+            if (hitBody) headshot = Random.value < .28f;
+        }
+
+        if (hitLaneIdx >= 0) activeEnemyIdx = hitLaneIdx;
 
         // Launch muzzle tracer, blazing spark burst & brass casing from visible peeking barrel position!
         Vector3 muzzlePos = zoom
@@ -1521,19 +1863,37 @@ public partial class DontBite : MonoBehaviour
         playerTracerFrom = muzzlePos;
         playerTracerTo = hitWorld;
         playerTracerProgress = 0f;
-        if (playerTracer != null) playerTracer.gameObject.SetActive(true);
+        if (playerTracer != null)
+        {
+            playerTracer.position = muzzlePos;
+            if (playerTrail != null) playerTrail.Clear();
+            playerTracer.gameObject.SetActive(true);
+        }
         SpawnImpact(hitWorld);
+        if (!hitBody && decals != null && Physics.Raycast(cam.ScreenPointToRay(aimScreenPos), out RaycastHit decalHit, 60f))
+            decals.SpawnImpact(decalHit.point, decalHit.normal, false);
         Vector3 shotDir = (hitWorld - muzzlePos).normalized;
         SpawnMuzzleSparks(muzzlePos, shotDir, 14, 12f, .46f);
         SpawnBrassCasing(muzzlePos - shotDir * .45f, cam.transform.right, Vector3.up);
 
         if (hitBody && hitUnit != null)
         {
+            shotsHit++;
+            if (!hitUnit.reactedThisPop && Time.time >= hitUnit.peekStart)
+            {
+                hitUnit.reactedThisPop = true;
+                float rt = Mathf.Clamp(Time.time - hitUnit.peekStart, 0.08f, 3.5f);
+                reactionSum += rt;
+                reactionCount++;
+                if (bestReaction <= 0f || rt < bestReaction) bestReaction = rt;
+            }
             bool comp = IsCompetitive;
             // Armored helmet absorbs first headshot cleanly with a big clang + spark shower!
             if (hitUnit.hasArmor && headshot)
             {
                 hitUnit.hasArmor = false;
+                headshots++;
+                armorCracked++;
                 int armorPts = comp ? 50 : 75;
                 score += armorPts;
                 hitMarkerTimer = 1f;
@@ -1551,12 +1911,13 @@ public partial class DontBite : MonoBehaviour
             }
             streak++;
             if (streak > bestStreak) bestStreak = streak;
+            if (headshot) headshots++;
             int surgeMult = left < 15f ? 2 : 1;
             int multCap = comp ? 3 : 5;
             int basePts = headshot ? (comp ? 135 : 180) : (comp ? 60 : 100);
             int gain = basePts * Mathf.Min(streak, multCap) * surgeMult;
 
-            // Dedicated Streak Maintenance Bonus (tighter in Competitive Mode!)
+            // Bank streak maintenance bonus — ONLY awarded if the streak survives until the round ends!
             int streakBonus = 0;
             if (streak == 2) streakBonus = comp ? 25 : 50;
             else if (streak == 3) streakBonus = comp ? 50 : 100;
@@ -1564,8 +1925,8 @@ public partial class DontBite : MonoBehaviour
             else if (streak >= 5) streakBonus = comp ? 150 : 250;
             streakBonus *= surgeMult;
 
-            score += gain + streakBonus;
-            streakBonusTotal += streakBonus;
+            score += gain;
+            pendingStreakBonus += streakBonus;
             hitUnit.hp = Mathf.Max(0, hitUnit.hp - (headshot ? 50 : 25));
             enemyHealth = hitUnit.hp;
             hitMarkerTimer = 1f;
@@ -1575,19 +1936,23 @@ public partial class DontBite : MonoBehaviour
             SpawnPopup(headshot ? $"HEADSHOT! +{gain}" : $"+{gain}", headshot ? new Color(1f, .36f, .24f) : new Color(.98f, .88f, .52f), hitWorld + Vector3.up * .25f);
             if (streakBonus > 0)
             {
-                string sbLabel = streak >= 5 ? $"UNSTOPPABLE x{streak}! +{streakBonus}" : $"STREAK x{streak} BONUS +{streakBonus}";
+                string sbLabel = streak >= 5 ? $"UNSTOPPABLE x{streak}! BANK {pendingStreakBonus}" : $"STREAK x{streak}  BANK {pendingStreakBonus}";
                 SpawnPopup(sbLabel, new Color(1f, .78f, .22f), hitWorld + Vector3.up * .62f);
             }
             message = streakBonus > 0
-                ? $"{hitUnit.label} {(headshot ? "HEADSHOT" : "HIT")}! STREAK {streak} (+{streakBonus})"
+                ? $"{hitUnit.label} {(headshot ? "HEADSHOT" : "HIT")}! STREAK {streak} (Bank {pendingStreakBonus})"
                 : (headshot ? $"{hitUnit.label} HEADSHOT! STREAK {streak}" : $"{hitUnit.label} HIT! STREAK {streak}");
 
             if (hitUnit.hp <= 0)
             {
                 hitUnit.alive = false;
+                hitUnit.isPeeking = false;
+                hitUnit.isFake = false;
+                hitUnit.shotsLeftThisPeek = 0;
+                hitUnit.nextShotAt = float.MaxValue;
                 hitUnit.spawnsLeft = Mathf.Max(0, hitUnit.spawnsLeft - 1);
                 eliminatedCount++;
-                hitUnit.respawnAt = hitUnit.spawnsLeft > 0 ? Time.time + 2.6f : float.MaxValue;
+                hitUnit.respawnAt = hitUnit.spawnsLeft > 0 ? Time.time + Random.Range(1.4f, 2.5f) : float.MaxValue;
                 hitUnit.root.gameObject.SetActive(false);
                 if (hitUnit.glint != null) hitUnit.glint.gameObject.SetActive(false);
                 int killPts = IsCompetitive ? 150 : 250;
@@ -1608,27 +1973,30 @@ public partial class DontBite : MonoBehaviour
                     Finish(true);
                     return;
                 }
-                peekEnd = Time.time;
             }
         }
-        else if (PeekActive && fake)
+        else if (hitFakeBait)
         {
+            baitedCount++;
+            if (fakeUnit != null) { fakeUnit.isPeeking = false; fakeUnit.isFake = false; fakeUnit.nextPopAt = Time.time + .65f; }
             ApplyPlayerHit("BAITED BY FAKE! STREAK RESET");
         }
         else
         {
+            int lostBank = pendingStreakBonus;
             streak = 0;
+            pendingStreakBonus = 0;
             if (IsCompetitive && score > 0)
             {
                 int missPen = Mathf.Min(score, 20);
                 score -= missPen;
-                message = $"Missed (-{missPen} pts) — track the active cover!";
-                SpawnPopup($"MISS -{missPen}", new Color(.95f, .48f, .42f), cam.transform.position + cam.transform.forward * 5f);
+                message = lostBank > 0 ? $"Missed (-{missPen} pts, lost {lostBank} streak bank)!" : $"Missed (-{missPen} pts) — track the active cover!";
+                SpawnPopup(lostBank > 0 ? $"MISS -{missPen} (LOST {lostBank})" : $"MISS -{missPen}", new Color(.95f, .48f, .42f), cam.transform.position + cam.transform.forward * 5f);
             }
             else
             {
-                message = "Missed — track the active cover!";
-                SpawnPopup("MISS", new Color(.78f, .82f, .86f), cam.transform.position + cam.transform.forward * 5f);
+                message = lostBank > 0 ? $"Missed — lost {lostBank} streak bank!" : "Missed — track the active cover!";
+                SpawnPopup(lostBank > 0 ? $"MISS (LOST {lostBank} BANK)" : "MISS", new Color(.78f, .82f, .86f), cam.transform.position + cam.transform.forward * 5f);
             }
         }
 
@@ -1659,23 +2027,30 @@ public partial class DontBite : MonoBehaviour
         hitStopTimer = 0f;
         clearedAll = victory;
         baseScore = score;
+        // Award banked streak bonus ONLY if the streak survived to the end of the round!
+        streakBonusTotal = (streak >= 2 && pendingStreakBonus > 0) ? pendingStreakBonus : 0;
+        pendingStreakBonus = 0;
         clearTime = Mathf.Clamp(duration - left, 0f, duration);
         speedBonus = victory ? Mathf.RoundToInt(Mathf.Max(0f, left) * ActiveSpeedBonusPerSec) : 0;
-        score = baseScore + speedBonus;
+        score = baseScore + streakBonusTotal + speedBonus;
 
         string tag = SanitizeCallsign(currentCallsign);
         if (string.IsNullOrEmpty(tag)) tag = NextAutoCallsign();
         currentCallsign = tag;
 
         var board = LoadBoard(BoardKey);
+        int prevTopScore = board.entries.Count > 0 ? board.entries[0].score : 0;
+        isNewChampion = score > 0 && score >= prevTopScore;
         var entry = new ScoreEntry { tag = tag, score = score, seconds = clearTime };
         board.entries.Add(entry);
         board.entries.Sort((x, y) => y.score.CompareTo(x.score));
         lastRank = board.entries.IndexOf(entry);
-        if (board.entries.Count > 5) board.entries.RemoveRange(5, board.entries.Count - 5);
-        if (lastRank >= 5) lastRank = -1;
+        if (board.entries.Count > 10) board.entries.RemoveRange(10, board.entries.Count - 10);
+        if (lastRank >= 10) lastRank = -1;
         lastSavedEntryRank = lastRank;
         lastSavedDuration = duration;
+
+        ComputeDebriefAnalysis();
 
         board.scores.Clear();
         for (int i = 0; i < board.entries.Count; i++) board.scores.Add(board.entries[i].score);
@@ -1689,6 +2064,139 @@ public partial class DontBite : MonoBehaviour
         state = GameState.Score;
         stateTime = Time.time;
         PublishBoothState(true);
+    }
+
+    void ComputeDebriefAnalysis()
+    {
+        bool comp = IsCompetitive;
+        int acc = AccuracyPct;
+        float avgRt = AvgReaction;
+        float bestRt = BestReaction;
+
+        // Track daily local personal records (today's date + mode)
+        string dayKey = System.DateTime.Now.ToString("yyyyMMdd") + "_" + Mathf.RoundToInt(duration);
+        int prevAcc = PlayerPrefs.GetInt("rec_acc_" + dayKey, -1);
+        int prevHs = PlayerPrefs.GetInt("rec_hs_" + dayKey, -1);
+        float prevRt = PlayerPrefs.GetFloat("rec_rt_" + dayKey, 99f);
+        int prevCombo = PlayerPrefs.GetInt("rec_cmb_" + dayKey, -1);
+
+        recAccuracy = shotsFired >= 3 && acc > prevAcc;
+        recHeadshots = headshots > 0 && headshots > prevHs;
+        recReaction = reactionCount > 0 && bestRt > 0f && bestRt < prevRt;
+        recCombo = bestStreak >= 2 && bestStreak > prevCombo;
+
+        if (recAccuracy) PlayerPrefs.SetInt("rec_acc_" + dayKey, acc);
+        if (recHeadshots) PlayerPrefs.SetInt("rec_hs_" + dayKey, headshots);
+        if (recReaction) PlayerPrefs.SetFloat("rec_rt_" + dayKey, bestRt);
+        if (recCombo) PlayerPrefs.SetInt("rec_cmb_" + dayKey, bestStreak);
+
+        // Military Rank Ladder (Private -> Sergeant -> Lieutenant -> Major -> Colonel -> 1/2/3/4/5-Star Generals!)
+        // General tiers step by exactly 1,000 pts each; 4-Star unlocks branch picker at 25,000 (Booth) / 30,000 (Comp);
+        // 5-Star Special unlocks at 30,000 (Booth) / 35,000 (Comp)!
+        serviceBranch = PlayerPrefs.GetString("rank_branch", "Army");
+        canChooseBranch = false;
+        if (comp)
+        {
+            if (score >= 35000) { rankLetter = "S+"; rankBadgeIdx = 9; canChooseBranch = true; }
+            else if (score >= 30000) { rankLetter = "S+"; rankBadgeIdx = 8; canChooseBranch = true; }
+            else if (score >= 29000) { rankLetter = "S"; rankTitle = "Lieutenant General"; rankBadgeIdx = 7; }
+            else if (score >= 28000) { rankLetter = "S"; rankTitle = "Major General"; rankBadgeIdx = 6; }
+            else if (score >= 27000) { rankLetter = "S"; rankTitle = "Brigadier General"; rankBadgeIdx = 5; }
+            else if (score >= 19500) { rankLetter = "A"; rankTitle = "Colonel"; rankBadgeIdx = 4; }
+            else if (score >= 14000) { rankLetter = "B"; rankTitle = "Major"; rankBadgeIdx = 3; }
+            else if (score >= 8500) { rankLetter = "C"; rankTitle = "Lieutenant"; rankBadgeIdx = 2; }
+            else if (score >= 3500) { rankLetter = "D"; rankTitle = "Sergeant"; rankBadgeIdx = 1; }
+            else { rankLetter = "E"; rankTitle = "Private"; rankBadgeIdx = 0; }
+        }
+        else
+        {
+            if (score >= 30000) { rankLetter = "S+"; rankBadgeIdx = 9; canChooseBranch = true; }
+            else if (score >= 25000) { rankLetter = "S+"; rankBadgeIdx = 8; canChooseBranch = true; }
+            else if (score >= 24000) { rankLetter = "S"; rankTitle = "Lieutenant General"; rankBadgeIdx = 7; }
+            else if (score >= 23000) { rankLetter = "S"; rankTitle = "Major General"; rankBadgeIdx = 6; }
+            else if (score >= 22000) { rankLetter = "S"; rankTitle = "Brigadier General"; rankBadgeIdx = 5; }
+            else if (score >= 16500) { rankLetter = "A"; rankTitle = "Colonel"; rankBadgeIdx = 4; }
+            else if (score >= 10500) { rankLetter = "B"; rankTitle = "Major"; rankBadgeIdx = 3; }
+            else if (score >= 5500) { rankLetter = "C"; rankTitle = "Lieutenant"; rankBadgeIdx = 2; }
+            else if (score >= 2500) { rankLetter = "D"; rankTitle = "Sergeant"; rankBadgeIdx = 1; }
+            else { rankLetter = "E"; rankTitle = "Private"; rankBadgeIdx = 0; }
+        }
+        if (canChooseBranch) ApplyBranchRankTitle();
+
+        // Play style bars (0-100)
+        styleAim = Mathf.Clamp(Mathf.RoundToInt(acc * 0.78f + Mathf.Min(headshots, 8) * 3.5f), 0, 100);
+        if (reactionCount > 0)
+            styleSpeed = Mathf.Clamp(Mathf.RoundToInt(Mathf.InverseLerp(1.35f, 0.28f, avgRt) * 85f + (clearedAll ? 15f : 0f)), 0, 100);
+        else
+            styleSpeed = 0;
+        styleNerve = Mathf.Clamp(Mathf.RoundToInt(100f - hitsTaken * 13f - baitedCount * 15f + (streakBonusTotal > 0 ? 18f : 0f)), 0, 100);
+
+        // Historical War-Hero Nicknames across all eras & nations (selected per play style + round seed!)
+        (string nick, string hero)[] deadeyePool =
+        {
+            ("WHITE DEATH", "Simo Hayha • Finland, Winter War"),
+            ("LADY DEATH", "Lyudmila Pavlichenko • USSR, WWII"),
+            ("WHITE FEATHER", "Carlos Hathcock • USA, Vietnam"),
+            ("RED BARON", "M. von Richthofen • Germany, WWI"),
+            ("ACE OF ACES", "Rene Fonck • France, WWI")
+        };
+        (string nick, string hero)[] entryPool =
+        {
+            ("LIONHEART", "Richard I • England, 1190s"),
+            ("MAD JACK", "Jack Churchill • UK, WWII"),
+            ("BLOOD & GUTS", "George S. Patton • USA, WWII"),
+            ("BLACK SWALLOW", "Eugene Bullard • USA/France, WWI"),
+            ("FLYING TIGER", "Claire Chennault • USA/China, WWII")
+        };
+        (string nick, string hero)[] ghostPool =
+        {
+            ("WHITE MOUSE", "Nancy Wake • Australia/France, WWII"),
+            ("ONE-MAN ARMY", "Leo Major • Canada, WWII"),
+            ("SWAMP FOX", "Francis Marion • USA, 1780s"),
+            ("NIGHT WITCH", "588th Regiment • USSR, WWII"),
+            ("MOUNTAIN RAT", "Shivaji Maharaj • India, 1600s")
+        };
+        (string nick, string hero)[] suppressorPool =
+        {
+            ("THE HAMMER", "Charles Martel • France, 732 AD"),
+            ("IRON DUKE", "Duke of Wellington • UK, 1815"),
+            ("BLACK DOUGLAS", "James Douglas • Scotland, 1300s"),
+            ("UNBEATEN ADMIRAL", "Yi Sun-sin • Korea, 1590s"),
+            ("THE ROCK", "George H. Thomas • USA, 1863")
+        };
+        (string nick, string hero)[] trooperPool =
+        {
+            ("MAID OF ORLEANS", "Joan of Arc • France, 1429"),
+            ("LION OF THE NORTH", "Gustavus Adolphus • Sweden, 1630s"),
+            ("TIGER OF MYSORE", "Tipu Sultan • India, 1790s"),
+            ("OLD HICKORY", "Andrew Jackson • USA, 1815"),
+            ("HERO OF TWO WORLDS", "T. Kosciuszko • Poland/USA, 1780s")
+        };
+
+        (string nick, string hero)[] activePool;
+        if (styleAim >= 72 && headshots >= 3) activePool = deadeyePool;
+        else if (styleSpeed >= 78) activePool = entryPool;
+        else if (styleNerve >= 75) activePool = ghostPool;
+        else if (shotsFired >= 16 && acc < 45) activePool = suppressorPool;
+        else activePool = trooperPool;
+
+        int pickIdx = Mathf.Abs(score + headshots * 7 + shotsFired * 13 + bestStreak * 5) % activePool.Length;
+        playStyleName = activePool[pickIdx].nick;
+        playStyleDesc = activePool[pickIdx].hero;
+
+        // Personalized "Next time" coaching tip
+        if (hitsTaken >= 3)
+            coachingTip = "Hold Space sooner when the red glint flashes.";
+        else if (baitedCount >= 2)
+            coachingTip = "Hold your fire on fake bait peeks — don't bite.";
+        else if (shotsFired >= 5 && acc < 45)
+            coachingTip = "Tap Z to zoom in and line up cleaner headshots.";
+        else if (streakBonusTotal == 0 && bestStreak >= 3)
+            coachingTip = "Protect your streak late to keep the banked bonus.";
+        else if (!clearedAll)
+            coachingTip = "Prioritize rapid headshots and track shifting covers.";
+        else
+            coachingTip = comp ? "Clean run! Push for S-Rank with faster clears." : "Clean run! Try Competitive (2:30) to test your nerve.";
     }
 
     void OnGUI()

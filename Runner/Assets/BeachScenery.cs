@@ -29,15 +29,33 @@ public partial class DontBite
             material.SetTexture("_MetallicGlossMap",mask);
             material.EnableKeyword("_OCCLUSIONMAP");
             material.SetTexture("_OcclusionMap",mask);
+            // High-frequency seamless Detail Normal Maps strictly on close hero masonry (bunker concrete & brick cover)
+            if (map == 5 || map == 6)
+            {
+                string detailName = map == 5 ? "Front/brickDetailNormal" : "Front/concreteDetailNormal";
+                var detailNormal = Resources.Load<Texture2D>(detailName);
+                if (detailNormal != null)
+                {
+                    material.EnableKeyword("_DETAIL_MULX2");
+                    material.SetTexture("_DetailNormalMap", detailNormal);
+                    material.SetFloat("_DetailNormalMapScale", map == 5 ? .58f : .62f);
+                    material.SetTextureScale("_DetailAlbedoMap", new Vector2(4.5f, 4.5f));
+                }
+            }
         }
         float boost = map >= 5 ? 1.0f : (map > 1 ? 1.52f : (map == 1 ? 1.12f : 1.04f));
         material.SetColor("_BaseColor", new Color(tint.r * boost, tint.g * boost, tint.b * boost, 1f));
         float lum = tint.r * .299f + tint.g * .587f + tint.b * .114f;
         bool isDarkMetal = map == 0 && lum < .20f;
+        bool isRust = map == 8;
         bool isSkin = map == 0 && tint.r > .45f && tint.r > tint.g * 1.25f && tint.g > tint.b * 1.15f;
-        material.SetFloat("_Metallic", isDarkMetal ? .55f : 0f);
-        // Remove plastic shine from skin/cloth/boots while letting gun steel & rivets gleam realistically
-        material.SetFloat("_Smoothness", map == 0 ? (isDarkMetal ? .52f : (isSkin ? .14f : .18f)) : (map >= 5 ? .95f : .90f));
+        // Authentic matte/rough/worn-metal WWII PBR values (zero plastic sheen!)
+        float met = isDarkMetal ? .80f : (isRust ? .55f : 0f);
+        float sm = map == 0
+            ? (isDarkMetal ? .60f : (isSkin ? .16f : .19f))
+            : (map == 1 ? .22f : (map == 8 ? .42f : .28f));
+        material.SetFloat("_Metallic", met);
+        material.SetFloat("_Smoothness", sm);
         materials.Add((map,color),material);
         return material;
     }
@@ -135,21 +153,22 @@ public partial class DontBite
         if (!sun) sun = FindAnyObjectByType<Light>();
         if (sun)
         {
-            // Raking side-front overcast daylight so brick, concrete, sandbags & uniforms show rich relief (zero dead black backs!)
-            sun.transform.rotation = Quaternion.LookRotation(new Vector3(6.5f, -5.2f, -4.5f));
-            sun.intensity = 2.05f;
-            sun.color = new Color(.97f, .96f, 1.0f);
+            // Low-angle ~25° warm overcast break sun with soft shadows for grounded relief across cover
+            sun.transform.rotation = Quaternion.Euler(25f, -38f, 0f);
+            sun.intensity = 2.15f;
+            sun.color = new Color(1.0f, .94f, .86f);
             sun.shadows = LightShadows.Soft;
             sun.shadowNormalBias = .18f;
         }
         RenderSettings.ambientMode = AmbientMode.Trilight;
-        RenderSettings.ambientSkyColor = new Color(.72f, .78f, .86f);
-        RenderSettings.ambientEquatorColor = new Color(.58f, .62f, .67f);
-        RenderSettings.ambientGroundColor = new Color(.38f, .36f, .33f);
+        RenderSettings.ambientSkyColor = new Color(.54f, .60f, .68f);
+        RenderSettings.ambientEquatorColor = new Color(.46f, .49f, .53f);
+        RenderSettings.ambientGroundColor = new Color(.30f, .29f, .28f);
         RenderSettings.fog = true;
         RenderSettings.fogMode = FogMode.ExponentialSquared;
-        RenderSettings.fogDensity = .0072f;
-        RenderSettings.fogColor = new Color(.58f, .64f, .70f);
+        RenderSettings.fogDensity = .0062f;
+        // #6E7780 grey horizon fog
+        RenderSettings.fogColor = new Color(0x6E / 255f, 0x77 / 255f, 0x80 / 255f);
         if (!RenderSettings.skybox || RenderSettings.skybox.shader.name != "Front/Dusk")
             RenderSettings.skybox = new Material(Resources.Load<Shader>("Front/Dusk"));
         cam.clearFlags = CameraClearFlags.Skybox;

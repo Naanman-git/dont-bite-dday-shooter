@@ -33,6 +33,17 @@ public class FrontMaterials : AssetPostprocessor
         mat.SetFloat("_Smoothness",1);
         mat.EnableKeyword("_OCCLUSIONMAP");
         mat.SetTexture("_OcclusionMap",mask);
+        if (name is "brick" or "concrete")
+        {
+            var detail = Resources.Load<Texture2D>("Front/" + name + "DetailNormal");
+            if (detail != null)
+            {
+                mat.EnableKeyword("_DETAIL_MULX2");
+                mat.SetTexture("_DetailNormalMap", detail);
+                mat.SetFloat("_DetailNormalMapScale", name == "brick" ? .58f : .62f);
+                mat.SetTextureScale("_DetailAlbedoMap", new Vector2(4.5f, 4.5f));
+            }
+        }
     }
 
     public static void RefreshSurfaces()

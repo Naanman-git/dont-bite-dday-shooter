@@ -15,6 +15,8 @@ public static class WebGlBuilder
         Directory.CreateDirectory(outDir);
 
         // GitHub Pages serves .br without Content-Encoding headers, so enable JS decompression fallback.
+        PlayerSettings.companyName = "Cloud9 x JetBrains Hackathon";
+        PlayerSettings.productName = "Don't Bite";
         PlayerSettings.WebGL.compressionFormat = WebGLCompressionFormat.Brotli;
         PlayerSettings.WebGL.decompressionFallback = true;
         PlayerSettings.WebGL.nameFilesAsHashes = false;

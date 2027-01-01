@@ -87,44 +87,39 @@ Shader "Front/Ocean"
                 float t = _Time.y;
                 float2 p = i.positionWS.xz;
 
-                // Crisp analytic multi-octave normal perturbation (zero repeating tile stripes!)
-                float e = 0.35;
-                float amp = _IsPuddle > 0.5 ? 0.035 : 0.42;
-                float n0 = noise(p * 0.85 + float2(t * 0.22, -t * 0.31)) * 0.55
-                         + noise(p * 2.15 + float2(-t * 0.38, t * 0.19)) * 0.30
-                         + noise(p * 4.80 + float2(t * 0.52, t * 0.41)) * 0.15;
-                float nx = noise((p + float2(e, 0)) * 0.85 + float2(t * 0.22, -t * 0.31)) * 0.55
-                         + noise((p + float2(e, 0)) * 2.15 + float2(-t * 0.38, t * 0.19)) * 0.30
-                         + noise((p + float2(e, 0)) * 4.80 + float2(t * 0.52, t * 0.41)) * 0.15;
-                float nz = noise((p + float2(0, e)) * 0.85 + float2(t * 0.22, -t * 0.31)) * 0.55
-                         + noise((p + float2(0, e)) * 2.15 + float2(-t * 0.38, t * 0.19)) * 0.30
-                         + noise((p + float2(0, e)) * 4.80 + float2(t * 0.52, t * 0.41)) * 0.15;
+                // Fast WebGL/60FPS multi-directional normal perturbation (3 noise taps total vs 14!)
+                float e = 0.42;
+                float amp = _IsPuddle > 0.5 ? 0.035 : 0.44;
+                float2 nUv = p * 0.92 + float2(t * 0.24, -t * 0.31);
+                float n0 = noise(nUv);
+                float nx = noise(nUv + float2(e, 0));
+                float nz = noise(nUv + float2(0, e));
 
-                // Add broader rolling wave tilt to normal so sunlight catches curved swells!
-                float whx = sampleWaveH(p + float2(0.8, 0), t) - sampleWaveH(p - float2(0.8, 0), t);
-                float whz = sampleWaveH(p + float2(0, 0.8), t) - sampleWaveH(p - float2(0, 0.8), t);
-                float3 N = normalize(float3(-(nx - n0) * amp * 4.5 - whx * (_IsPuddle > 0.5 ? 0.04 : 0.62), 1.0, -(nz - n0) * amp * 4.5 - whz * (_IsPuddle > 0.5 ? 0.04 : 0.62)));
+                // Analytic directional swell slope (zero extra noise calls!)
+                float whx = cos(dot(p, float2(0.18, 0.42)) + t * 1.45) * 0.08 + cos(dot(p, float2(-0.31, 0.27)) + t * 1.15 + 1.4) * -0.09;
+                float whz = cos(dot(p, float2(0.18, 0.42)) + t * 1.45) * 0.19 + cos(dot(p, float2(-0.31, 0.27)) + t * 1.15 + 1.4) * 0.08;
+                float3 N = normalize(float3(-(nx - n0) * amp * 4.2 - whx * (_IsPuddle > 0.5 ? 0.05 : 1.4), 1.0, -(nz - n0) * amp * 4.2 - whz * (_IsPuddle > 0.5 ? 0.05 : 1.4)));
 
                 float3 V = normalize(GetCameraPositionWS() - i.positionWS);
-                float fresnel = pow(1.0 - saturate(dot(N, V)), 3.2);
+                float fresnel = pow(max(1.0 - saturate(dot(N, V)), 0.0001), 3.2);
 
                 float distShore = saturate((p.y - (_ShoreZ - 1.5)) / 18.0);
                 float3 baseCol = _IsPuddle > 0.5
-                    ? lerp(float3(0.08, 0.13, 0.18), _SkyColor.rgb, saturate(0.28 + fresnel * 0.72))
+                    ? lerp(float3(0.09, 0.08, 0.07), _SkyColor.rgb, saturate(0.18 + fresnel * 0.52))
                     : lerp(_ShallowColor.rgb, _DeepColor.rgb, distShore);
 
                 // Sky reflection + cool stormy sun specular glints across wave crests
                 float3 sunDir = normalize(float3(-0.42, 0.56, -0.58));
                 float3 H = normalize(V + sunDir);
-                float spec = pow(saturate(dot(N, H)), _IsPuddle > 0.5 ? 90.0 : 54.0) * (_IsPuddle > 0.5 ? 0.45 : 0.85);
+                float spec = pow(max(saturate(dot(N, H)), 0.0001), _IsPuddle > 0.5 ? 90.0 : 54.0) * (_IsPuddle > 0.5 ? 0.45 : 0.85);
                 float3 col = lerp(baseCol, _SkyColor.rgb, fresnel * (_IsPuddle > 0.5 ? 0.78 : 0.66)) + float3(0.92, 0.96, 1.0) * spec;
 
                 float alpha = _IsPuddle > 0.5 ? 0.72 : saturate(0.82 + distShore * 0.18);
 
                 if (_IsPuddle < 0.5)
                 {
-                    // Irregular breaking surf foam lines near shoreline
-                    float surfWarp = noise(p * 0.35 + float2(t * 0.12, -t * 0.25)) * 3.8;
+                    // Irregular breaking surf foam lines near shoreline (reuses n0!)
+                    float surfWarp = n0 * 3.8;
                     float shoreDist = (p.y - _ShoreZ) + surfWarp;
                     float surfLineA = smoothstep(2.4, 0.0, abs(shoreDist - 2.6 + sin(t * 1.15) * 1.2)) * smoothstep(-1.0, 2.5, p.y - _ShoreZ + 2.0);
                     float surfLineB = smoothstep(1.8, 0.0, abs(shoreDist - 6.8 + sin(t * 0.92 + 1.9) * 1.5)) * 0.72;
@@ -132,10 +127,13 @@ Shader "Front/Ocean"
                     float foam = saturate(max(max(surfLineA, surfLineB), crestFoam) * (0.55 + n0 * 0.65));
                     col = lerp(col, _FoamColor.rgb, foam * 0.82);
 
-                    // Atmospheric fog blend toward stormy horizon
+                    // Directional aerial perspective matching Dusk.shader horizon scattering
                     float fogDist = length(GetCameraPositionWS() - i.positionWS);
-                    float fogF = 1.0 - exp(-pow(fogDist * 0.0125, 2.0));
-                    col = lerp(col, float3(0.44, 0.49, 0.54), saturate(fogF));
+                    float fogF = 1.0 - exp(-pow(fogDist * 0.0115, 2.0));
+                    float3 viewDir = normalize(i.positionWS - GetCameraPositionWS());
+                    float scatter = pow(max(saturate(dot(viewDir, normalize(float3(-0.24, 0.14, 1.0)))), 0.0001), 6.0);
+                    float3 fogCol = lerp(float3(0.48, 0.51, 0.55), float3(0.58, 0.58, 0.57), scatter * 0.42);
+                    col = lerp(col, fogCol, saturate(fogF * 0.92));
                 }
 
                 return half4(col, alpha);

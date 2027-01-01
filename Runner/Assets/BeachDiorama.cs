@@ -185,7 +185,7 @@ public partial class DontBite
             seaMat = new Material(oceanShader);
             seaMat.SetColor("_DeepColor", new Color(.06f, .21f, .36f, 1f));
             seaMat.SetColor("_ShallowColor", new Color(.16f, .37f, .49f, 1f));
-            seaMat.SetColor("_SkyColor", new Color(.68f, .75f, .82f, 1f));
+            seaMat.SetColor("_SkyColor", new Color(.69f, .69f, .68f, 1f));
             seaMat.SetColor("_FoamColor", new Color(.90f, .94f, .97f, 1f));
             seaMat.SetFloat("_WaveHeight", .30f);
             seaMat.SetFloat("_ShoreZ", 18.2f);
@@ -202,7 +202,7 @@ public partial class DontBite
 
             // Small localized rainwater pools tucked STRICTLY inside the 3 foreground shell craters (zero giant lake, zero square edge!)
             puddleMat = new Material(oceanShader);
-            puddleMat.SetColor("_SkyColor", new Color(.48f, .55f, .63f, 1f));
+            puddleMat.SetColor("_SkyColor", new Color(.44f, .43f, .40f, 1f));
             puddleMat.SetFloat("_WaveHeight", .008f);
             puddleMat.SetFloat("_IsPuddle", 1f);
 
@@ -284,17 +284,17 @@ public partial class DontBite
         wreckFireLight = new GameObject("Wreck Fire Light").AddComponent<Light>();
         wreckFireLight.transform.SetParent(beachRoot, false);
         wreckFireLight.transform.position = new Vector3(-5.5f, wy + 1.65f, 17.2f);
-        wreckFireLight.range = 16.0f;
-        wreckFireLight.intensity = 6.5f;
-        wreckFireLight.color = new Color(1f, .52f, .16f);
+        wreckFireLight.range = 8.5f;
+        wreckFireLight.intensity = 3.8f;
+        wreckFireLight.color = new Color(1f, .55f, .20f);
 
-        // Warm-vs-cool cinema bounce light behind the player's brick wall (reveals olive uniform & boot detail!)
+        // Subtle neutral bounce light behind the player's brick wall (keeps uniform detail clear without orange wash)
         var coverWarm = new GameObject("Cover Warm Bounce").AddComponent<Light>();
         coverWarm.transform.SetParent(beachRoot, false);
         coverWarm.transform.position = new Vector3(-1.5f, 1.65f, -2.9f);
-        coverWarm.range = 11.0f;
-        coverWarm.intensity = 3.8f;
-        coverWarm.color = new Color(1f, .76f, .52f);
+        coverWarm.range = 6.5f;
+        coverWarm.intensity = 2.6f;
+        coverWarm.color = new Color(.96f, .90f, .82f);
 
         // Subtle contact AO grounding strips beneath primary cover walls
         var aoMat = new Material(Shader.Find("Universal Render Pipeline/Lit"));
@@ -332,8 +332,8 @@ public partial class DontBite
         var bunkerGlow = new GameObject("Bunker Slit Glow").AddComponent<Light>();
         bunkerGlow.transform.SetParent(bunkerRoot, false);
         bunkerGlow.transform.localPosition = new Vector3(-.65f, 2.15f, -2.05f);
-        bunkerGlow.range = 7.2f;
-        bunkerGlow.intensity = 4.6f;
+        bunkerGlow.range = 5.5f;
+        bunkerGlow.intensity = 3.8f;
         bunkerGlow.color = new Color(1f, .58f, .22f);
 
         BeachBox(bunkerRoot, new Vector3(-1.05f, 2.66f, -1.94f), new Vector3(3.0f, .22f, .03f), scorchMat, false);
@@ -523,16 +523,41 @@ public partial class DontBite
             }
         }
         if (wreckFireLight != null)
-            wreckFireLight.intensity = 5.8f + Mathf.Sin(Time.time * 7.3f) * 1.1f + Mathf.Sin(Time.time * 13.1f) * .6f;
+            wreckFireLight.intensity = 3.6f + Mathf.Sin(Time.time * 5.5f) * .45f + Mathf.Sin(Time.time * 10.3f) * .25f;
         if (distantShip != null)
         {
             float dx = Mathf.Repeat(Time.time * .24f + 4f, 68f) - 34f;
-            distantShip.position = new Vector3(dx, -.05f + Mathf.Sin(Time.time * .8f + 1.5f) * .08f, 52f);
+            ApplyShipBuoyancy(distantShip, dx, -.05f, 52f, 0f, 3.6f, 1.1f, .65f);
         }
         if (thirdShip != null)
         {
             float tx = 44f - Mathf.Repeat(Time.time * .19f + 12f, 88f);
-            thirdShip.position = new Vector3(tx, -.04f + Mathf.Sin(Time.time * .72f) * .09f, 64f);
+            ApplyShipBuoyancy(thirdShip, tx, -.04f, 64f, 180f, 3.0f, 0.95f, .58f);
         }
+    }
+
+    // Mirrors Ocean.shader swell frequencies so destroyers heave, pitch & roll realistically with the visible waves.
+    static float SampleOceanSwell(float x, float z, float t)
+    {
+        float h = Mathf.Sin(x * 0.18f + z * 0.42f + t * 1.45f) * 0.46f;
+        h += Mathf.Sin(x * -0.31f + z * 0.27f + t * 1.15f + 1.4f) * 0.28f;
+        h += Mathf.Sin(x * 0.55f + z * 0.19f - t * 1.85f + 2.8f) * 0.16f;
+        return h * 0.30f;
+    }
+
+    static void ApplyShipBuoyancy(Transform ship, float x, float baseY, float z, float baseYaw, float halfLen, float halfBeam, float weight)
+    {
+        float t = Time.time;
+        float hBow = SampleOceanSwell(x + halfLen, z, t);
+        float hStern = SampleOceanSwell(x - halfLen, z, t);
+        float hPort = SampleOceanSwell(x, z + halfBeam, t);
+        float hStar = SampleOceanSwell(x, z - halfBeam, t);
+
+        float avgHeave = (hBow + hStern + hPort + hStar) * 0.25f * weight;
+        float pitchDeg = Mathf.Clamp(Mathf.Atan2((hBow - hStern) * weight, halfLen * 2f) * Mathf.Rad2Deg * 1.35f, -2.4f, 2.4f);
+        float rollDeg = Mathf.Clamp(Mathf.Atan2((hPort - hStar) * weight, halfBeam * 2f) * Mathf.Rad2Deg * 0.85f, -2.0f, 2.0f);
+
+        ship.position = new Vector3(x, baseY + avgHeave, z);
+        ship.rotation = Quaternion.Euler(rollDeg, baseYaw, pitchDeg);
     }
 }

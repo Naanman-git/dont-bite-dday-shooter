@@ -5,10 +5,10 @@ using UnityEngine.Rendering.Universal;
 
 public partial class DontBite
 {
-    [SerializeField] Transform[] plume = new Transform[26];
-    readonly Transform[] embers = new Transform[18];
-    readonly Transform[] rainDrops = new Transform[36];
-    readonly Transform[] seaMist = new Transform[10];
+    [SerializeField] Transform[] plume = new Transform[14];
+    readonly Transform[] embers = new Transform[14];
+    readonly Transform[] rainDrops = new Transform[22];
+    readonly Transform[] seaMist = new Transform[6];
     readonly Transform[] shipSmoke = new Transform[8];
     Transform warship, shipWakeA, shipWakeB;
     Light burstLight;
@@ -26,6 +26,61 @@ public partial class DontBite
     readonly List<SparkParticle> sparkPool = new List<SparkParticle>();
     readonly List<SmokePuff> gunSmokePool = new List<SmokePuff>();
     readonly List<ShellCasing> shellPool = new List<ShellCasing>();
+
+    // Zero-GC pooled bunker firing-slit point lights
+    sealed class FlashLightSlot { public Light light; public float age, life, peakIntensity; public bool active; }
+    readonly FlashLightSlot[] bunkerFlashPool = new FlashLightSlot[3];
+
+    Material GetTrailMaterial()
+    {
+        if (trailMat != null) return trailMat;
+        var sh = Resources.Load<Shader>("Front/AdditiveTrail");
+        if (sh == null) sh = Shader.Find("Sprites/Default");
+        trailMat = new Material(sh);
+        if (trailMat.HasProperty("_Intensity")) trailMat.SetFloat("_Intensity", 3.4f);
+        return trailMat;
+    }
+
+    TrailRenderer MakeTracerTrail(string name, Color headCol, Color tailCol, float width, float life)
+    {
+        var go = new GameObject(name);
+        go.transform.SetParent(transform, false);
+        var tr = go.AddComponent<TrailRenderer>();
+        tr.sharedMaterial = GetTrailMaterial();
+        tr.time = life;
+        tr.minVertexDistance = 0.22f;
+        tr.shadowCastingMode = ShadowCastingMode.Off;
+        tr.receiveShadows = false;
+        tr.widthCurve = new AnimationCurve(new Keyframe(0f, width), new Keyframe(1f, 0f));
+        var grad = new Gradient();
+        grad.SetKeys(
+            new[] { new GradientColorKey(headCol, 0f), new GradientColorKey(tailCol, 0.55f), new GradientColorKey(tailCol, 1f) },
+            new[] { new GradientAlphaKey(1f, 0f), new GradientAlphaKey(0.65f, 0.35f), new GradientAlphaKey(0f, 1f) });
+        tr.colorGradient = grad;
+        tr.numCapVertices = 2;
+        tr.alignment = LineAlignment.View;
+        return tr;
+    }
+
+    public void TriggerBunkerFlash(Vector3 pos, float peakIntensity = 7.5f, float duration = 0.14f)
+    {
+        for (int i = 0; i < bunkerFlashPool.Length; i++)
+        {
+            var slot = bunkerFlashPool[i];
+            if (slot == null || slot.light == null) continue;
+            if (!slot.active || i == bunkerFlashPool.Length - 1)
+            {
+                slot.active = true;
+                slot.age = 0f;
+                slot.life = duration;
+                slot.peakIntensity = peakIntensity;
+                slot.light.transform.position = pos;
+                slot.light.intensity = peakIntensity;
+                slot.light.enabled = true;
+                return;
+            }
+        }
+    }
 
     Material GetTracerMaterial()
     {
@@ -86,10 +141,23 @@ public partial class DontBite
 
         if (!profile.TryGet(out ColorAdjustments color)) color = profile.Add<ColorAdjustments>();
         color.active = true;
-        color.saturation.Override(2f);
-        color.contrast.Override(11f);
-        color.postExposure.Override(.34f);
-        color.colorFilter.Override(new Color(.98f, .99f, 1.02f));
+        color.saturation.Override(-3f);
+        color.contrast.Override(15f);
+        color.postExposure.Override(.28f);
+        color.colorFilter.Override(Color.white);
+
+        // Subtle balanced Normandy film grading: cool slate-gray shadows + warm overcast break highlights
+        if (!profile.TryGet(out SplitToning split)) split = profile.Add<SplitToning>();
+        split.active = true;
+        split.shadows.Override(new Color(0x6F / 255f, 0x7A / 255f, 0x87 / 255f, 1f));
+        split.highlights.Override(new Color(0x9A / 255f, 0x90 / 255f, 0x80 / 255f, 1f));
+        split.balance.Override(4f);
+
+        if (!profile.TryGet(out LiftGammaGain lgg)) lgg = profile.Add<LiftGammaGain>();
+        lgg.active = true;
+        lgg.lift.Override(new Vector4(1.00f, 1.00f, 1.00f, 0f));
+        lgg.gamma.Override(new Vector4(1.00f, 1.00f, 1.00f, 0f));
+        lgg.gain.Override(new Vector4(1.02f, 1.01f, .99f, 0f));
 
         if (!profile.TryGet(out sceneVignette)) sceneVignette = profile.Add<Vignette>();
         sceneVignette.active = true;
@@ -99,9 +167,9 @@ public partial class DontBite
 
         if (!profile.TryGet(out Bloom bloom)) bloom = profile.Add<Bloom>();
         bloom.active = true;
-        bloom.threshold.Override(.95f);
-        bloom.intensity.Override(.26f);
-        bloom.scatter.Override(.60f);
+        bloom.threshold.Override(1.1f);
+        bloom.intensity.Override(.40f);
+        bloom.scatter.Override(.58f);
         bloom.highQualityFiltering.Override(false);
 
         // Soft shadowless cool sky-fill light from behind the camera so shadowed faces never crush black
@@ -110,8 +178,8 @@ public partial class DontBite
         fillGo.transform.rotation = Quaternion.LookRotation(new Vector3(-1f, -.35f, 2f));
         var fillLight = fillGo.AddComponent<Light>();
         fillLight.type = LightType.Directional;
-        fillLight.intensity = .52f;
-        fillLight.color = new Color(.78f, .86f, .96f);
+        fillLight.intensity = .46f;
+        fillLight.color = new Color(.88f, .89f, .90f);
         fillLight.shadows = LightShadows.None;
 
         // Blazing additive multi-ray star muzzle flash (stays vivid even against bright sky!)
@@ -180,8 +248,8 @@ public partial class DontBite
             rainDrops[i] = drop.transform;
         }
 
-        // Low drifting coastal sea-mist wisps for rich depth separation between foreground & bunker!
-        var mistMat = MakeSoftGlowMat(new Color(.74f, .80f, .86f, .14f), 1.0f, 0f);
+        // Low drifting coastal sea-mist wisps kept strictly past the bunker shoreline (never clipping sandbags!)
+        var mistMat = MakeSoftGlowMat(new Color(.72f, .73f, .74f, .08f), 1.0f, 0f);
         for (int i = 0; i < seaMist.Length; i++)
         {
             var m = GameObject.CreatePrimitive(PrimitiveType.Quad);
@@ -191,7 +259,10 @@ public partial class DontBite
             mr.shadowCastingMode = ShadowCastingMode.Off;
             mr.receiveShadows = false;
             m.transform.SetParent(transform, false);
-            m.transform.localScale = new Vector3(11f + (i % 3) * 3.5f, 3.6f + (i % 2) * 1.4f, 1f);
+            bool farBand = i >= 3;
+            m.transform.localScale = farBand
+                ? new Vector3(18f + (i % 3) * 5f, 5.2f + (i % 2) * 1.8f, 1f)
+                : new Vector3(11f + (i % 3) * 3.5f, 3.6f + (i % 2) * 1.4f, 1f);
             seaMist[i] = m.transform;
         }
 
@@ -231,6 +302,21 @@ public partial class DontBite
             var sh = BeachBox(transform, Vector3.zero, new Vector3(.014f, .046f, .014f), brassMat, false, PrimitiveType.Cylinder);
             sh.gameObject.SetActive(false);
             shellPool.Add(new ShellCasing { tf = sh });
+        }
+
+        // Pre-allocate pooled orange bunker firing-slit point lights (disabled when idle -> zero per-frame slot waste!)
+        for (int i = 0; i < bunkerFlashPool.Length; i++)
+        {
+            var lGo = new GameObject("BunkerFlashLight_" + i);
+            lGo.transform.SetParent(transform, false);
+            var fl = lGo.AddComponent<Light>();
+            fl.type = LightType.Point;
+            fl.color = new Color(1f, .52f, .16f);
+            fl.range = 6.5f;
+            fl.intensity = 0f;
+            fl.shadows = LightShadows.None;
+            fl.enabled = false;
+            bunkerFlashPool[i] = new FlashLightSlot { light = fl };
         }
 
         BuildWarship();
@@ -375,9 +461,9 @@ public partial class DontBite
         {
             for (int i = 0; i < plume.Length; i++)
             {
-                bool mainCol = i < 16;
-                float denom = mainCol ? 16f : 10f;
-                float idx = mainCol ? i : (i - 16);
+                bool mainCol = i < 9;
+                float denom = mainCol ? 9f : 5f;
+                float idx = mainCol ? i : (i - 9);
                 float age = Mathf.Repeat(idx / denom + Time.time * (mainCol ? .058f : .046f), 1f);
                 var puff = plume[i];
                 if (mainCol)
@@ -430,14 +516,17 @@ public partial class DontBite
             }
         }
 
-        // Low drifting coastal sea mist hugging the shoreline & bunker base
+        // Low drifting coastal sea mist hugging the shoreline, bunker base & distant ocean horizon
         if (seaMist[0] != null)
         {
             for (int i = 0; i < seaMist.Length; i++)
             {
-                float mx = -28f + Mathf.Repeat(i * 7.8f + Time.time * (.45f + (i % 3) * .12f), 58f);
-                float mz = 11.5f + (i % 4) * 3.2f;
-                float my = GetBeachHeight(mx, mz) + 1.15f + Mathf.Sin(Time.time * .5f + i) * .22f;
+                bool farBand = i >= 3;
+                float mx = farBand
+                    ? -42f + Mathf.Repeat(i * 11.4f + Time.time * (.30f + (i % 3) * .08f), 84f)
+                    : -30f + Mathf.Repeat(i * 8.2f + Time.time * (.40f + (i % 3) * .10f), 62f);
+                float mz = farBand ? 28f + (i % 3) * 4.5f : 19.5f + (i % 4) * 2.4f;
+                float my = (farBand ? 1.9f : 1.05f) + Mathf.Sin(Time.time * .5f + i) * .20f;
                 seaMist[i].position = new Vector3(mx, my, mz);
                 seaMist[i].rotation = camBillboard;
             }
@@ -493,13 +582,26 @@ public partial class DontBite
             c.tf.Rotate(c.spin * dt, Space.Self);
         }
 
+        // Update pooled bunker firing-slit orange point lights
+        for (int i = 0; i < bunkerFlashPool.Length; i++)
+        {
+            var slot = bunkerFlashPool[i];
+            if (slot == null || !slot.active) continue;
+            slot.age += dt;
+            if (slot.age >= slot.life)
+            {
+                slot.active = false;
+                slot.light.enabled = false;
+                continue;
+            }
+            float f = 1f - slot.age / slot.life;
+            slot.light.intensity = slot.peakIntensity * f * f;
+        }
+
         if (warship != null)
         {
             float x = 8.5f - Mathf.Repeat(Time.time * .42f + 6f, 28f);
-            float bob = Mathf.Sin(Time.time * 1.15f) * .10f;
-            float pitch = Mathf.Sin(Time.time * .9f + .6f) * 1.3f;
-            warship.position = new Vector3(x, -.04f + bob, 36.0f);
-            warship.rotation = Quaternion.Euler(0f, 0f, pitch);
+            ApplyShipBuoyancy(warship, x, -.04f, 36.0f, 0f, 4.8f, 1.4f, .78f);
 
             for (int i = 0; i < shipSmoke.Length; i++)
             {

@@ -13,27 +13,29 @@ public class FrontHud : MonoBehaviour
     RectTransform safeRoot;
     Font uiFont;
 
-    // Color palette (WWII gunmetal & storm steel matching reference)
-    static readonly Color ColGunmetal = new Color(.08f, .10f, .12f, .89f);
-    static readonly Color ColGunmetalDark = new Color(.05f, .06f, .08f, .94f);
-    static readonly Color ColSteel = new Color(.48f, .54f, .60f, .95f);
-    static readonly Color ColBrass = new Color(.91f, .67f, .30f, 1f);
-    static readonly Color ColTeal = new Color(.22f, .54f, .62f, 1f);
-    static readonly Color ColGreen = new Color(.24f, .76f, .34f, 1f);
-    static readonly Color ColAmber = new Color(.95f, .74f, .24f, 1f);
-    static readonly Color ColRed = new Color(.84f, .23f, .20f, 1f);
-    static readonly Color ColIvory = new Color(.96f, .95f, .93f, 1f);
-    static readonly Color ColMuted = new Color(.70f, .74f, .78f, .92f);
+    // Gritty 1940s WWII olive-drab, distressed gunmetal, aged brass & muted oxblood palette
+    static readonly Color ColGunmetal = new Color(.12f, .13f, .10f, .92f);
+    static readonly Color ColGunmetalDark = new Color(.08f, .09f, .07f, .95f);
+    static readonly Color ColSteel = new Color(.54f, .51f, .44f, .94f);
+    static readonly Color ColBrass = new Color(.84f, .66f, .34f, 1f);
+    static readonly Color ColTeal = new Color(.33f, .44f, .24f, 1f);
+    static readonly Color ColOliveAccent = new Color(.56f, .70f, .36f, 1f);
+    static readonly Color ColGreen = new Color(.45f, .58f, .30f, 1f);
+    static readonly Color ColAmber = new Color(.86f, .64f, .24f, 1f);
+    static readonly Color ColRed = new Color(.68f, .21f, .17f, 1f);
+    static readonly Color ColIvory = new Color(.92f, .88f, .80f, 1f);
+    static readonly Color ColMuted = new Color(.66f, .63f, .56f, .92f);
 
     // Procedural sprites
     Sprite spAngledLeft, spAngledRight, spAngledSym, spRect, spRing, spEdgeVignette;
     Sprite spTrapLeft, spTrapRight, spSlantSegLeft, spSlantSegRight, spBorderBox;
+    readonly Sprite[] spRankBadges = new Sprite[10]; // 0=Pvt,1=Sgt,2=Lt,3=Maj,4=Col,5=1*,6=2*,7=3*,8=4*,9=5*
 
     // HUD roots & smooth transition groups
     GameObject attractRoot, playRoot, scoreRoot, padRoot, desktopHintObj, freeCamRoot, controlsModal, boardRoot;
     CanvasGroup attractCg, playCg, scoreCg, boardCg;
     Image damageEdge, stancePillBg;
-    Text stancePillTxt, enemyChevronTxt, enemyArmorTxt;
+    Text stancePillTxt;
     bool lastFreeCam, lastBoardMode, controlsOpen;
     InputField attractTagInput, scoreTagInput;
     readonly Text[] board75Texts = new Text[5];
@@ -46,6 +48,7 @@ public class FrontHud : MonoBehaviour
     public bool IsTypingCallsign =>
         (attractTagInput != null && attractTagInput.isFocused) ||
         (scoreTagInput != null && scoreTagInput.isFocused);
+    public bool IsAutoReturnPaused => pauseAutoReturn;
 
     // Top health bars (10 slanted parallelogram segments matching reference)
     RectTransform playerPanel, enemyPanel, centerPanel;
@@ -69,19 +72,40 @@ public class FrontHud : MonoBehaviour
     bool lastPortrait;
 
     // Video-matched tactical feedback (crosshair, hit-marker, overhead enemy bar, floating popups)
-    RectTransform crosshairRoot, hitMarkerRoot, enemyWorldBar, duckBtnRoot;
+    // Support up to 3 simultaneous Whack-a-Mole overhead target bars/chevrons!
+    sealed class EnemyBarSlot { public RectTransform root; public Image fill; public Text chevron; public Text armor; }
+    readonly EnemyBarSlot[] enemyBars = new EnemyBarSlot[3];
+    readonly List<DontBite.EnemyBarState> visibleBarBuffer = new List<DontBite.EnemyBarState>(4);
+    RectTransform crosshairRoot, hitMarkerRoot, duckBtnRoot;
     readonly Image[] crosshairTicks = new Image[4];
     readonly Image[] hitMarkerTicks = new Image[4];
-    Image enemyWorldFill, duckBtnBg;
+    Image duckBtnBg;
     Text duckBtnTxt, dangerTxt;
+    float crossSpreadSmooth = 11f;
     sealed class ActivePopup { public Text txt; public RectTransform rt; public Vector2 pos; public float age, life; public Color color; }
     readonly List<ActivePopup> activePopups = new List<ActivePopup>();
 
-    // Score overlay
-    Text scoreModeTxt, scoreFinalTxt, scoreBreakdownTxt, scoreCountdownTxt;
-    readonly Text[] rankTexts = new Text[5];
-    readonly Image[] rankBgs = new Image[5];
+    // Original WWII After-Action Field Report overlay (Hero Banner + 3-Column Bento: Combat Log tiles, Slanted Ratings, CO/Roster Top 10)
+    Text scoreModeTxt, scoreFinalTxt, scoreRankLetterTxt, scoreRankTitleTxt, scoreTipTxt, scoreChampionPromptTxt;
+    Image scoreRankBadgeImg, scoreRankStampBg;
+    GameObject branchPickerRow;
+    readonly Image[] branchBtnBgs = new Image[5];
+    readonly Text[] branchBtnTexts = new Text[5];
+    Text scoreChampionTagTxt, scoreChampionScoreTxt, scoreCountdownTxt, linkCopiedTxt;
+    readonly Text[] statValTexts = new Text[6];
+    readonly Text[] statSubTexts = new Text[6];
+    readonly GameObject[] statBadges = new GameObject[6];
+    Text statFooterTxt;
+    readonly Text[] rankTexts = new Text[10];
+    readonly Text[] rankTagTexts = new Text[10];
+    readonly Text[] rankScoreTexts = new Text[10];
+    readonly Image[] rankBgs = new Image[10];
+    Text styleNameTxt, styleDescTxt;
+    readonly Image[][] styleSegs = new Image[3][];
+    readonly Text[] styleBarVals = new Text[3];
     Image scoreAutoBar;
+    float linkCopiedTimer;
+    bool pauseAutoReturn;
     DontBite.GameState lastState = (DontBite.GameState)(-1);
 
     public void Bind(DontBite owner)
@@ -125,6 +149,255 @@ public class FrontHud : MonoBehaviour
         spSlantSegLeft = MakeSlantedSegment(32, 32, 9, true);
         spSlantSegRight = MakeSlantedSegment(32, 32, 9, false);
         spBorderBox = MakeBorderedRoundedBox(128, 48, 8);
+        for (int i = 0; i < 10; i++) spRankBadges[i] = MakeRankBadgeSprite(i);
+    }
+
+    static Sprite MakeRankBadgeSprite(int idx)
+    {
+        const int w = 288;
+        const int h = 108;
+        var tex = new Texture2D(w, h, TextureFormat.RGBA32, false) { wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Bilinear };
+        var px = new Color32[w * h];
+
+        bool isStar = idx >= 5;
+        bool isSpecial = idx == 9;
+        Color32 boardBg = isSpecial ? new Color32(68, 56, 26, 255) : (isStar ? new Color32(54, 48, 28, 255) : new Color32(44, 52, 33, 255));
+        Color32 borderCol = isStar ? new Color32(214, 168, 87, 255) : new Color32(143, 179, 92, 235);
+        Color32 gold = new Color32(236, 192, 92, 255);
+        Color32 goldEdge = new Color32(138, 102, 42, 255);
+        Color32 silver = new Color32(226, 224, 214, 255);
+        Color32 silverEdge = new Color32(102, 100, 94, 255);
+        Color32 chev = new Color32(214, 178, 96, 255);
+
+        for (int y = 0; y < h; y++)
+            for (int x = 0; x < w; x++)
+                px[y * w + x] = (x < 4 || x >= w - 4 || y < 4 || y >= h - 4) ? borderCol : boardBg;
+
+        void BlendPx(int x, int y, Color32 c)
+        {
+            if (x < 0 || x >= w || y < 0 || y >= h) return;
+            px[y * w + x] = c;
+        }
+
+        Color32 LerpC(Color32 a, Color32 b, float t)
+        {
+            t = Mathf.Clamp01(t);
+            return new Color32(
+                (byte)Mathf.Lerp(a.r, b.r, t),
+                (byte)Mathf.Lerp(a.g, b.g, t),
+                (byte)Mathf.Lerp(a.b, b.b, t),
+                255);
+        }
+
+        void FillStar(float cx, float cy, float outerR, float innerR, Color32 fill, Color32 edge)
+        {
+            for (int y = 0; y < h; y++)
+                for (int x = 0; x < w; x++)
+                {
+                    float dx = x - cx, dy = y - cy;
+                    float dist = Mathf.Sqrt(dx * dx + dy * dy);
+                    if (dist > outerR + 1.5f) continue;
+                    float ang = Mathf.Atan2(dy, dx) - Mathf.PI * 0.5f;
+                    float seg = Mathf.Repeat(ang, Mathf.PI * 0.4f);
+                    float t = Mathf.Abs(seg - Mathf.PI * 0.2f) / (Mathf.PI * 0.2f);
+                    float edgeR = Mathf.Lerp(innerR, outerR, t);
+                    if (dist <= edgeR)
+                        px[y * w + x] = dist > edgeR - 2.2f ? edge : fill;
+                }
+        }
+
+        void FillRect(int x0, int y0, int x1, int y1, Color32 fill, Color32 edge)
+        {
+            for (int y = Mathf.Max(0, y0); y <= Mathf.Min(h - 1, y1); y++)
+                for (int x = Mathf.Max(0, x0); x <= Mathf.Min(w - 1, x1); x++)
+                    px[y * w + x] = (x <= x0 + 3 || x >= x1 - 3 || y <= y0 + 3 || y >= y1 - 3) ? edge : fill;
+        }
+
+        void FillChev(float tipX, float halfH, float slope, float thick, Color32 fill, Color32 edge)
+        {
+            for (int y = 0; y < h; y++)
+            {
+                float dy = Mathf.Abs(y - (h - 1) * 0.5f);
+                if (dy > halfH) continue;
+                float frontX = tipX - dy * slope;
+                for (int x = 0; x < w; x++)
+                    if (x <= frontX && x >= frontX - thick)
+                        px[y * w + x] = (dy > halfH - 2.5f || x > frontX - 2.5f || x < frontX - thick + 2.5f) ? edge : fill;
+            }
+        }
+
+        void FillBevelLobe(float ox, float oy, float angDeg, float len, float halfW, Color32 lightC, Color32 midC, Color32 darkC)
+        {
+            float rad = angDeg * Mathf.Deg2Rad;
+            float ux = Mathf.Cos(rad), uy = Mathf.Sin(rad);
+            float vx = -uy, vy = ux;
+            int minX = Mathf.Max(0, Mathf.FloorToInt(ox - len - halfW));
+            int maxX = Mathf.Min(w - 1, Mathf.CeilToInt(ox + len + halfW));
+            int minY = Mathf.Max(0, Mathf.FloorToInt(oy - len - halfW));
+            int maxY = Mathf.Min(h - 1, Mathf.CeilToInt(oy + len + halfW));
+            for (int y = minY; y <= maxY; y++)
+                for (int x = minX; x <= maxX; x++)
+                {
+                    float dx = x - ox, dy = y - oy;
+                    float along = dx * ux + dy * uy;
+                    if (along < 0f || along > len) continue;
+                    float tn = along / len;
+                    // Pointed oak-leaf teardrop profile (narrow base -> plump shoulder -> crisp tip)
+                    float profile = Mathf.Pow(Mathf.Sin(tn * Mathf.PI), 0.72f) * (0.42f + 0.72f * Mathf.Sin(Mathf.Clamp01(tn * 1.15f) * Mathf.PI * 0.5f));
+                    float maxPerp = halfW * profile;
+                    float perp = dx * vx + dy * vy;
+                    float ap = Mathf.Abs(perp);
+                    if (ap > maxPerp) continue;
+                    float side = perp / Mathf.Max(maxPerp, 0.001f);
+                    // Metallic center vein crease: bright side vs deep shadow side
+                    Color32 col = side < 0f ? LerpC(midC, lightC, -side * 0.85f) : LerpC(midC, darkC, side * 0.85f);
+                    if (ap < 1.3f) col = darkC; // Sharp center vein line
+                    else if (ap > maxPerp - 1.6f) col = darkC; // Crisp rim outline
+                    px[y * w + x] = col;
+                }
+        }
+
+        void FillCapsule(float ax, float ay, float bx, float by, float r, Color32 fill, Color32 edge)
+        {
+            float abx = bx - ax, aby = by - ay;
+            float ab2 = Mathf.Max(abx * abx + aby * aby, 0.0001f);
+            int x0 = Mathf.Max(0, Mathf.FloorToInt(Mathf.Min(ax, bx) - r - 2));
+            int x1 = Mathf.Min(w - 1, Mathf.CeilToInt(Mathf.Max(ax, bx) + r + 2));
+            int y0 = Mathf.Max(0, Mathf.FloorToInt(Mathf.Min(ay, by) - r - 2));
+            int y1 = Mathf.Min(h - 1, Mathf.CeilToInt(Mathf.Max(ay, by) + r + 2));
+            for (int y = y0; y <= y1; y++)
+                for (int x = x0; x <= x1; x++)
+                {
+                    float t = Mathf.Clamp01(((x - ax) * abx + (y - ay) * aby) / ab2);
+                    float d = Mathf.Sqrt((x - (ax + abx * t)) * (x - (ax + abx * t)) + (y - (ay + aby * t)) * (y - (ay + aby * t)));
+                    if (d <= r) px[y * w + x] = d > r - 1.7f ? edge : fill;
+                }
+        }
+
+        switch (idx)
+        {
+            case 0: // Private — 1 chevron
+                FillChev(162f, 36f, 0.9f, 22f, chev, goldEdge);
+                break;
+            case 1: // Sergeant — 3 chevrons
+                FillChev(204f, 36f, 0.9f, 19f, chev, goldEdge);
+                FillChev(165f, 36f, 0.9f, 19f, chev, goldEdge);
+                FillChev(126f, 36f, 0.9f, 19f, chev, goldEdge);
+                break;
+            case 2: // Lieutenant — 1 gold bar
+                FillRect(128, 16, 160, 92, gold, goldEdge);
+                break;
+            case 3: // Major (O-4) — exact 7-lobe 3D-beveled Gold Oak Leaf + flared stem
+            {
+                Color32 oakHi = new Color32(250, 224, 128, 255);
+                Color32 oakMid = new Color32(212, 166, 62, 255);
+                Color32 oakDark = new Color32(106, 74, 22, 255);
+                float cx = 144f, cy = 48f;
+                // Curved flared bottom stem (note Unity Texture2D y=0 is bottom!)
+                FillCapsule(cx, cy - 2f, cx - 2f, 14f, 6.5f, oakMid, oakDark);
+                FillCapsule(cx - 8f, 13f, cx + 6f, 13f, 2.8f, oakMid, oakDark);
+                // 7 radiating ribbed scalloped oak lobes matching the U.S. Major insignia
+                float[] angles = { 90f, 136f, 44f, 178f, 2f, 224f, -44f };
+                float[] lens = { 46f, 41f, 41f, 39f, 39f, 30f, 30f };
+                float[] widths = { 13.5f, 12f, 12f, 11.5f, 11.5f, 10f, 10f };
+                for (int l = 6; l >= 0; l--)
+                    FillBevelLobe(cx, cy, angles[l], lens[l], widths[l], oakHi, oakMid, oakDark);
+                // Subtle center hub tie
+                for (int y = (int)cy - 3; y <= (int)cy + 3; y++)
+                    for (int x = (int)cx - 3; x <= (int)cx + 3; x++)
+                        if ((x - cx) * (x - cx) + (y - cy) * (y - cy) <= 9f)
+                            BlendPx(x, y, oakDark);
+                break;
+            }
+            case 4: // Colonel (O-6) — exact Silver Spread Eagle, U.S. Shield, Feathered Wings & Branch/Arrows
+            {
+                Color32 sHi = new Color32(244, 242, 236, 255);
+                Color32 sMid = new Color32(186, 184, 176, 255);
+                Color32 sDark = new Color32(76, 74, 68, 255);
+                float cx = 144f;
+
+                // Horizontal olive branch & arrows bar clutched under talons (y=24)
+                FillCapsule(cx - 64f, 24f, cx + 64f, 24f, 3.2f, sMid, sDark);
+                // Arrowheads on left & olive leaves on right
+                for (int k = 0; k < 4; k++)
+                {
+                    FillCapsule(cx - 56f + k * 9f, 24f, cx - 64f + k * 9f, 29f, 2.2f, sHi, sDark);
+                    FillCapsule(cx - 56f + k * 9f, 24f, cx - 64f + k * 9f, 19f, 2.2f, sDark, sDark);
+                    FillCapsule(cx + 26f + k * 10f, 24f, cx + 33f + k * 10f, 29f, 2.4f, sHi, sDark);
+                    FillCapsule(cx + 26f + k * 10f, 24f, cx + 33f + k * 10f, 19f, 2.4f, sMid, sDark);
+                }
+
+                // Fanned tail feathers
+                for (int f = -2; f <= 2; f++)
+                    FillBevelLobe(cx + f * 3.5f, 38f, -90f + f * 12f, 22f, 5.2f, sHi, sMid, sDark);
+
+                // Layered swept-up feathered eagle wings (left & right mirrored!)
+                for (int side = -1; side <= 1; side += 2)
+                {
+                    // Stepped primary & secondary feather rows (bottom shortest -> top widest)
+                    float[] fAngles = { 8f, 18f, 28f, 40f, 54f, 68f };
+                    float[] fLens = { 82f, 74f, 64f, 54f, 45f, 36f };
+                    float[] fStartY = { 76f, 68f, 60f, 52f, 46f, 42f };
+                    for (int k = 0; k < fAngles.Length; k++)
+                    {
+                        float a = side > 0 ? fAngles[k] : (180f - fAngles[k]);
+                        FillBevelLobe(cx + side * 14f, fStartY[k], a, fLens[k], 7.5f - k * 0.45f, sHi, sMid, sDark);
+                    }
+                    // Thick upper wing shoulder ridge
+                    FillCapsule(cx + side * 14f, 68f, cx + side * 88f, 88f, 6.2f, sHi, sDark);
+                    // Feathered legs / talons gripping bar
+                    FillCapsule(cx + side * 14f, 42f, cx + side * 20f, 25f, 5.0f, sMid, sDark);
+                }
+
+                // Eagle head (profile facing right) & hooked beak
+                FillCapsule(cx - 2f, 76f, cx + 2f, 88f, 8.2f, sHi, sDark);
+                FillCapsule(cx + 3f, 90f, cx + 14f, 88f, 4.0f, sHi, sDark);
+                FillCapsule(cx + 12f, 88f, cx + 15f, 83f, 2.0f, sMid, sDark);
+
+                // Iconic U.S. Breast Shield (top chief + vertical stripes)
+                for (int y = 36; y <= 70; y++)
+                {
+                    float hw = y >= 48 ? 16f : 16f * Mathf.Sqrt(Mathf.Clamp01((y - 34f) / 14f));
+                    for (int x = Mathf.FloorToInt(cx - hw); x <= Mathf.CeilToInt(cx + hw); x++)
+                    {
+                        bool edge = x <= cx - hw + 1.8f || x >= cx + hw - 1.8f || y >= 68 || y <= 37;
+                        if (edge) BlendPx(x, y, sDark);
+                        else if (y >= 59) BlendPx(x, y, sMid);
+                        else BlendPx(x, y, ((x - (int)cx + 100) / 4) % 2 == 0 ? sHi : sDark);
+                    }
+                }
+                break;
+            }
+            case 5: // Brigadier General — 1 star
+                FillStar(144f, 54f, 31f, 12.5f, silver, silverEdge);
+                break;
+            case 6: // Major General — 2 stars
+                FillStar(99f, 54f, 28f, 11.5f, silver, silverEdge);
+                FillStar(189f, 54f, 28f, 11.5f, silver, silverEdge);
+                break;
+            case 7: // Lieutenant General — 3 stars
+                FillStar(72f, 54f, 26f, 10.5f, silver, silverEdge);
+                FillStar(144f, 54f, 26f, 10.5f, silver, silverEdge);
+                FillStar(216f, 54f, 26f, 10.5f, silver, silverEdge);
+                break;
+            case 8: // 4-Star General / Admiral — 4 stars
+                FillStar(45f, 54f, 25f, 10f, gold, goldEdge);
+                FillStar(111f, 54f, 25f, 10f, gold, goldEdge);
+                FillStar(177f, 54f, 25f, 10f, gold, goldEdge);
+                FillStar(243f, 54f, 25f, 10f, gold, goldEdge);
+                break;
+            default: // 5-Star Special — 5 stars in pentagon circle!
+                for (int s = 0; s < 5; s++)
+                {
+                    float a = Mathf.PI * 0.5f + s * (Mathf.PI * 2f / 5f);
+                    FillStar(144f + Mathf.Cos(a) * 29f, 54f + Mathf.Sin(a) * 29f, 16f, 6.6f, gold, goldEdge);
+                }
+                break;
+        }
+
+        tex.SetPixels32(px);
+        tex.Apply();
+        return MakeSprite(tex, Vector4.zero);
     }
 
     static Sprite MakeSprite(Texture2D tex, Vector4 border)
@@ -147,11 +420,14 @@ public class FrontHud : MonoBehaviour
             {
                 if (x < left || x > right) { px[y * w + x] = new Color32(0, 0, 0, 0); continue; }
                 bool isEdge = x < left + border || x > right - border || y < border || y > h - 1 - border;
-                if (isEdge) px[y * w + x] = new Color32(168, 178, 188, 240);
+                if (isEdge) px[y * w + x] = new Color32(158, 146, 118, 240);
                 else
                 {
-                    byte v = (byte)(32 + ny * 22);
-                    px[y * w + x] = new Color32(v, (byte)(v + 5), (byte)(v + 10), 216);
+                    float g = Mathf.PerlinNoise(x * 0.19f, y * 0.23f) * 14f - 7f;
+                    byte r = (byte)Mathf.Clamp(34 + ny * 18 + g, 16, 72);
+                    byte gr = (byte)Mathf.Clamp(37 + ny * 18 + g, 18, 76);
+                    byte b = (byte)Mathf.Clamp(28 + ny * 14 + g, 14, 62);
+                    px[y * w + x] = new Color32(r, gr, b, 224);
                 }
             }
         }
@@ -194,8 +470,15 @@ public class FrontHud : MonoBehaviour
                 float dist = Mathf.Sqrt(dx * dx + dy * dy);
                 if (dist > r + .5f) { px[y * w + x] = new Color32(0, 0, 0, 0); continue; }
                 bool isEdge = dist > r - 1.5f || (x < 2 || x > w - 3 || y < 2 || y > h - 3);
-                if (isEdge) px[y * w + x] = new Color32(204, 212, 220, 226);
-                else px[y * w + x] = new Color32(18, 22, 27, 200);
+                if (isEdge) px[y * w + x] = new Color32(170, 156, 126, 232);
+                else
+                {
+                    float g = Mathf.PerlinNoise(x * 0.21f + 3f, y * 0.25f) * 12f - 6f;
+                    byte cr = (byte)Mathf.Clamp(28 + g, 12, 54);
+                    byte cg = (byte)Mathf.Clamp(30 + g, 14, 58);
+                    byte cb = (byte)Mathf.Clamp(22 + g, 10, 44);
+                    px[y * w + x] = new Color32(cr, cg, cb, 214);
+                }
             }
         }
         tex.SetPixels32(px);
@@ -318,23 +601,27 @@ public class FrontHud : MonoBehaviour
         }
         hitMarkerRoot.gameObject.SetActive(false);
 
-        // Overhead world-projected enemy micro health bar (matches video 00:06)
-        var ewbTrack = MakeImage("EnemyWorldBar", cObj.transform, spRect, new Color(.06f, .07f, .09f, .86f));
-        ewbTrack.raycastTarget = false;
-        enemyWorldBar = ewbTrack.rectTransform;
-        Anchor(enemyWorldBar, new Vector2(0, 0), new Vector2(0, 0), new Vector2(.5f, .5f), Vector2.zero, new Vector2(74, 8));
-        enemyWorldFill = MakeImage("Fill", enemyWorldBar, spRect, ColGreen);
-        enemyWorldFill.type = Image.Type.Filled;
-        enemyWorldFill.fillMethod = Image.FillMethod.Horizontal;
-        enemyWorldFill.fillAmount = 1f;
-        enemyWorldFill.raycastTarget = false;
-        Stretch(enemyWorldFill.rectTransform);
-        enemyChevronTxt = MakeText("TargetChevron", enemyWorldBar, "▼", 20, TextAnchor.LowerCenter, ColBrass, FontStyle.Bold);
-        Anchor(enemyChevronTxt.rectTransform, new Vector2(.5f, 1), new Vector2(.5f, 1), new Vector2(.5f, 0), new Vector2(0, 4), new Vector2(34, 24));
-        enemyArmorTxt = MakeText("ArmorTag", enemyWorldBar, "ARMOR", 10, TextAnchor.MiddleCenter, new Color(.48f, .92f, 1f, 1f), FontStyle.Bold);
-        Anchor(enemyArmorTxt.rectTransform, new Vector2(.5f, 0), new Vector2(.5f, 0), new Vector2(.5f, 1), new Vector2(0, -2), new Vector2(68, 14));
-        enemyArmorTxt.gameObject.SetActive(false);
-        enemyWorldBar.gameObject.SetActive(false);
+        // Pool of 3 overhead world-projected enemy micro health bars for simultaneous Whack-a-Mole pops!
+        for (int b = 0; b < 3; b++)
+        {
+            var ewbTrack = MakeImage("EnemyWorldBar_" + b, cObj.transform, spRect, new Color(.08f, .09f, .07f, .88f));
+            ewbTrack.raycastTarget = false;
+            var root = ewbTrack.rectTransform;
+            Anchor(root, new Vector2(0, 0), new Vector2(0, 0), new Vector2(.5f, .5f), Vector2.zero, new Vector2(74, 8));
+            var fill = MakeImage("Fill", root, spRect, ColGreen);
+            fill.type = Image.Type.Filled;
+            fill.fillMethod = Image.FillMethod.Horizontal;
+            fill.fillAmount = 1f;
+            fill.raycastTarget = false;
+            Stretch(fill.rectTransform);
+            var chev = MakeText("TargetChevron", root, "▼", 20, TextAnchor.LowerCenter, ColBrass, FontStyle.Bold);
+            Anchor(chev.rectTransform, new Vector2(.5f, 1), new Vector2(.5f, 1), new Vector2(.5f, 0), new Vector2(0, 4), new Vector2(34, 24));
+            var arm = MakeText("ArmorTag", root, "ARMOR", 10, TextAnchor.MiddleCenter, new Color(.90f, .80f, .52f, 1f), FontStyle.Bold);
+            Anchor(arm.rectTransform, new Vector2(.5f, 0), new Vector2(.5f, 0), new Vector2(.5f, 1), new Vector2(0, -2), new Vector2(68, 14));
+            arm.gameObject.SetActive(false);
+            root.gameObject.SetActive(false);
+            enemyBars[b] = new EnemyBarSlot { root = root, fill = fill, chevron = chev, armor = arm };
+        }
 
         // Danger telegraph label right under top-center timer
         dangerTxt = MakeText("DangerTxt", cObj.transform, "INCOMING — DUCK!", 20, TextAnchor.MiddleCenter, new Color(1f, .30f, .22f, 1f), FontStyle.Bold);
@@ -377,6 +664,19 @@ public class FrontHud : MonoBehaviour
         enemyValTxt = MakeText("Value", enemyPanel, "100", 20, TextAnchor.UpperRight, ColIvory, FontStyle.Normal);
         Anchor(enemyValTxt.rectTransform, new Vector2(1, 1), new Vector2(1, 1), new Vector2(1, 1), new Vector2(-16, -8), new Vector2(72, 24));
         CreateSlantedSegments(enemyPanel, 10, false, new Vector2(68, 12), 232f, 24f, ColRed, enemySegs);
+
+        // Clean in-round Restart button tucked right beneath Enemy Health (safe on both 960x600 & mobile!)
+        var restartBtn = MakeActionButton("RestartBtn", playRoot.transform, spBorderBox, new Color(1, 1, 1, .90f), ColBrass, out _);
+        Anchor(restartBtn.GetComponent<RectTransform>(), new Vector2(1, 1), new Vector2(1, 1), new Vector2(1, 1), new Vector2(-18, -98), new Vector2(104, 30));
+        restartBtn.onClick.AddListener(() =>
+        {
+            for (int i = activePopups.Count - 1; i >= 0; i--)
+                if (activePopups[i].txt != null) Destroy(activePopups[i].txt.gameObject);
+            activePopups.Clear();
+            game.RestartRound();
+        });
+        var restartTxt = MakeText("RestartTxt", restartBtn.transform, "RESTART", 12, TextAnchor.MiddleCenter, ColIvory, FontStyle.Bold);
+        Stretch(restartTxt.rectTransform);
 
         // Top-Center: Sleek compact translucent Timer + Score + Streak pill
         var cImg = MakeImage("Score Cluster", playRoot.transform, spBorderBox, Color.white);
@@ -535,7 +835,7 @@ public class FrontHud : MonoBehaviour
         var ctrlTxt = MakeText("CtrlTxt", ctrlBtn.transform, "CONTROLS  [C]", 12, TextAnchor.MiddleCenter, ColIvory, FontStyle.Bold);
         Stretch(ctrlTxt.rectTransform);
 
-        var boardBtn = MakeActionButton("BoardBtn", navPill.transform, spRect, new Color(.22f, .54f, .62f, .28f), ColTeal, out _);
+        var boardBtn = MakeActionButton("BoardBtn", navPill.transform, spRect, new Color(.33f, .44f, .24f, .38f), ColOliveAccent, out _);
         Anchor(boardBtn.GetComponent<RectTransform>(), new Vector2(0, .5f), new Vector2(0, .5f), new Vector2(0, .5f), new Vector2(266, 0), new Vector2(110, 32));
         boardBtn.onClick.AddListener(() => game.ToggleBoardMode());
         var boardTxt = MakeText("BoardTxt", boardBtn.transform, "BOARD  [B]", 12, TextAnchor.MiddleCenter, new Color(.70f, .92f, .98f, 1f), FontStyle.Bold);
@@ -543,7 +843,7 @@ public class FrontHud : MonoBehaviour
 
         var bestPanel = MakePanel("BestBadge", attractRoot.transform, spAngledRight, ColGunmetal, ColBrass);
         Anchor(bestPanel, new Vector2(1, 1), new Vector2(1, 1), new Vector2(1, 1), new Vector2(-18, -16), new Vector2(288, 52));
-        attractBestTxt = MakeText("BestTxt", bestPanel, "BEST  75s: —   150s: —", 13, TextAnchor.MiddleCenter, ColIvory, FontStyle.Bold);
+        attractBestTxt = MakeText("BestTxt", bestPanel, "BEST  75s: -   150s: -", 13, TextAnchor.MiddleCenter, ColIvory, FontStyle.Bold);
         Stretch(attractBestTxt.rectTransform);
 
         // Bold crisp hero dock with Cloud9-esports framing
@@ -624,7 +924,7 @@ public class FrontHud : MonoBehaviour
         Anchor(h75.rectTransform, new Vector2(0, 1), new Vector2(1, 1), new Vector2(.5f, 1), new Vector2(0, -20), new Vector2(-24, 28));
         for (int i = 0; i < 5; i++)
         {
-            var rBg = MakeImage("B75_" + i, p75, spRect, new Color(.14f, .18f, .22f, .88f));
+            var rBg = MakeImage("B75_" + i, p75, spRect, new Color(.14f, .16f, .13f, .88f));
             Anchor(rBg.rectTransform, new Vector2(.5f, 1), new Vector2(.5f, 1), new Vector2(.5f, 1), new Vector2(0, -64 - i * 54), new Vector2(410, 44));
             var rTxt = MakeText("Txt", rBg.transform, "", 20, TextAnchor.MiddleCenter, ColIvory, FontStyle.Bold);
             Stretch(rTxt.rectTransform);
@@ -638,7 +938,7 @@ public class FrontHud : MonoBehaviour
         Anchor(h150.rectTransform, new Vector2(0, 1), new Vector2(1, 1), new Vector2(.5f, 1), new Vector2(0, -20), new Vector2(-24, 28));
         for (int i = 0; i < 5; i++)
         {
-            var rBg = MakeImage("B150_" + i, p150, spRect, new Color(.14f, .18f, .22f, .88f));
+            var rBg = MakeImage("B150_" + i, p150, spRect, new Color(.14f, .16f, .13f, .88f));
             Anchor(rBg.rectTransform, new Vector2(.5f, 1), new Vector2(.5f, 1), new Vector2(.5f, 1), new Vector2(0, -64 - i * 54), new Vector2(410, 44));
             var rTxt = MakeText("Txt", rBg.transform, "", 20, TextAnchor.MiddleCenter, ColIvory, FontStyle.Bold);
             Stretch(rTxt.rectTransform);
@@ -659,13 +959,13 @@ public class FrontHud : MonoBehaviour
 
     void RefreshScoreRows(List<DontBite.ScoreEntry> entries, Image[] bgs, Text[] texts, int highlightRank)
     {
-        for (int i = 0; i < 5; i++)
+        for (int i = 0; i < texts.Length; i++)
         {
             bool has = entries != null && i < entries.Count;
             bool isCurrent = has && i == highlightRank;
-            bgs[i].color = isCurrent ? new Color(.91f, .67f, .30f, .28f) : new Color(.14f, .18f, .22f, .86f);
+            bgs[i].color = isCurrent ? new Color(.84f, .66f, .34f, .26f) : new Color(.14f, .16f, .14f, .86f);
             texts[i].color = isCurrent ? ColBrass : (has ? ColIvory : ColMuted);
-            texts[i].text = has ? $"#{i + 1}    {entries[i].tag,-3}    {entries[i].score:N0} PTS" : $"#{i + 1}    ---    —";
+            texts[i].text = has ? $"#{i + 1}    {entries[i].tag,-3}    {entries[i].score:N0} PTS" : $"#{i + 1}    ---    0";
         }
     }
 
@@ -702,7 +1002,7 @@ public class FrontHud : MonoBehaviour
         };
         for (int i = 0; i < rows.Length; i++)
         {
-            var rBg = MakeImage("CRow" + i, card, spRect, new Color(.14f, .18f, .22f, .86f));
+            var rBg = MakeImage("CRow" + i, card, spRect, new Color(.14f, .16f, .13f, .86f));
             Anchor(rBg.rectTransform, new Vector2(.5f, 1), new Vector2(.5f, 1), new Vector2(.5f, 1), new Vector2(0, -68 - i * 36), new Vector2(548, 30));
             var rTxt = MakeText("Txt", rBg.transform, rows[i], 14, TextAnchor.MiddleLeft, ColIvory, FontStyle.Bold);
             Anchor(rTxt.rectTransform, new Vector2(0, 0), new Vector2(1, 1), new Vector2(.5f, .5f), Vector2.zero, new Vector2(-24, 0));
@@ -753,67 +1053,310 @@ public class FrontHud : MonoBehaviour
         scoreRoot.transform.SetParent(safeRoot, false);
         Stretch(scoreRoot.GetComponent<RectTransform>());
 
-        var dim = MakeImage("Dim", scoreRoot.transform, spRect, new Color(0f, 0f, 0f, .44f));
+        var dim = MakeImage("Dim", scoreRoot.transform, spRect, new Color(.05f, .06f, .04f, .84f));
         Stretch(dim.rectTransform);
 
-        var card = MakePanel("Score Card", scoreRoot.transform, spAngledSym, ColGunmetalDark, ColBrass);
-        Anchor(card, new Vector2(.5f, .5f), new Vector2(.5f, .5f), new Vector2(.5f, .5f), Vector2.zero, new Vector2(480, 514));
+        var wrap = new GameObject("DossierWrap", typeof(RectTransform)).GetComponent<RectTransform>();
+        wrap.SetParent(scoreRoot.transform, false);
+        Anchor(wrap, new Vector2(.5f, .5f), new Vector2(.5f, .5f), new Vector2(.5f, .5f), Vector2.zero, new Vector2(1120, 620));
 
-        scoreModeTxt = MakeText("ModeHeader", card, "ROUND COMPLETE  •  75s BOOTH", 14, TextAnchor.UpperCenter, ColBrass, FontStyle.Bold);
-        Anchor(scoreModeTxt.rectTransform, new Vector2(0, 1), new Vector2(1, 1), new Vector2(.5f, 1), new Vector2(0, -16), new Vector2(-28, 22));
+        // ================= TOP HERO STRIP: Rank Stamp + Final Score + Callsign + Field Archetype =================
+        var hero = MakePanel("HeroBanner", wrap, spAngledSym, new Color(.11f, .12f, .09f, .96f), ColBrass);
+        Anchor(hero, new Vector2(0, 1), new Vector2(1, 1), new Vector2(.5f, 1), Vector2.zero, new Vector2(0, 128));
 
-        scoreFinalTxt = MakeText("FinalScore", card, "0", 54, TextAnchor.UpperCenter, ColIvory, FontStyle.Bold);
-        Anchor(scoreFinalTxt.rectTransform, new Vector2(0, 1), new Vector2(1, 1), new Vector2(.5f, 1), new Vector2(0, -38), new Vector2(-28, 62));
+        var topAccent = MakeImage("TopAccent", hero, spRect, ColBrass);
+        Anchor(topAccent.rectTransform, new Vector2(0, 1), new Vector2(1, 1), new Vector2(.5f, 1), Vector2.zero, new Vector2(0, 4));
 
-        scoreBreakdownTxt = MakeText("Breakdown", card, "", 13, TextAnchor.UpperCenter, new Color(.94f, .86f, .62f, 1f), FontStyle.Bold);
-        Anchor(scoreBreakdownTxt.rectTransform, new Vector2(0, 1), new Vector2(1, 1), new Vector2(.5f, 1), new Vector2(0, -104), new Vector2(-24, 34));
+        // Rank Medallion Stamp (clean bold S/A/B/C/D/E letter as before)
+        var stamp = MakePanel("RankStamp", hero, spBorderBox, new Color(.22f, .28f, .16f, .96f), ColOliveAccent);
+        Anchor(stamp, new Vector2(0, .5f), new Vector2(0, .5f), new Vector2(0, .5f), new Vector2(20, -2), new Vector2(82, 82));
+        scoreRankStampBg = stamp.GetComponent<Image>();
+        scoreRankLetterTxt = MakeText("RankLetter", stamp, "S", 40, TextAnchor.MiddleCenter, ColBrass, FontStyle.Bold);
+        Stretch(scoreRankLetterTxt.rectTransform);
 
-        var sTagLbl = MakeText("ScoreTagLbl", card, "YOUR TAG:", 12, TextAnchor.MiddleRight, ColBrass, FontStyle.Bold);
-        Anchor(sTagLbl.rectTransform, new Vector2(.5f, 1), new Vector2(.5f, 1), new Vector2(1, 1), new Vector2(-10, -144), new Vector2(110, 28));
-        scoreTagInput = MakeCallsignInput("ScoreTagInput", card, game.Callsign, val =>
+        scoreModeTxt = MakeText("OutcomeHeader", hero, "OPERATION CLEARED  •  BOOTH 1:15", 12, TextAnchor.UpperLeft, ColOliveAccent, FontStyle.Bold);
+        Anchor(scoreModeTxt.rectTransform, new Vector2(0, 1), new Vector2(0, 1), new Vector2(0, 1), new Vector2(118, -28), new Vector2(270, 20));
+        scoreRankTitleTxt = MakeText("RankTitle", hero, "GENERAL", 21, TextAnchor.MiddleLeft, ColIvory, FontStyle.Bold);
+        scoreRankTitleTxt.resizeTextForBestFit = true;
+        scoreRankTitleTxt.resizeTextMinSize = 11;
+        scoreRankTitleTxt.resizeTextMaxSize = 21;
+        Anchor(scoreRankTitleTxt.rectTransform, new Vector2(0, 1), new Vector2(0, 1), new Vector2(0, 1), new Vector2(118, -50), new Vector2(166, 32));
+
+        // Rectangular military shoulder badge right beside the rank name
+        scoreRankBadgeImg = MakeImage("ShoulderBadge", hero, spRankBadges[0], Color.white);
+        scoreRankBadgeImg.preserveAspect = true;
+        scoreRankBadgeImg.raycastTarget = false;
+        Anchor(scoreRankBadgeImg.rectTransform, new Vector2(0, 1), new Vector2(0, 1), new Vector2(0, 1), new Vector2(288, -52), new Vector2(78, 29));
+        scoreChampionPromptTxt = MakeText("ChampPrompt", hero, "NEW LEADER — SIGN CALLSIGN", 11, TextAnchor.LowerLeft, ColBrass, FontStyle.Bold);
+        Anchor(scoreChampionPromptTxt.rectTransform, new Vector2(0, 1), new Vector2(0, 1), new Vector2(0, 1), new Vector2(118, -80), new Vector2(250, 16));
+
+        // 5-Branch Selector Strip (ONLY visible at 4-Star 25,000+ / 5-Star 30,000+! Fits cleanly inside hero left bay)
+        branchPickerRow = new GameObject("BranchPickerRow", typeof(RectTransform));
+        branchPickerRow.transform.SetParent(hero, false);
+        Anchor(branchPickerRow.GetComponent<RectTransform>(), new Vector2(0, 0), new Vector2(0, 0), new Vector2(0, 0), new Vector2(118, 6), new Vector2(252, 22));
+        string[] brShort = { "ARMY", "NAVY", "USCG", "USSF", "USAF" };
+        for (int b = 0; b < 5; b++)
+        {
+            string brName = DontBite.ServiceBranches[b];
+            var btn = MakeActionButton("BrBtn_" + b, branchPickerRow.transform, spRect, new Color(.18f, .21f, .14f, .95f), ColBrass, out var bBg);
+            Anchor(btn.GetComponent<RectTransform>(), new Vector2(0, .5f), new Vector2(0, .5f), new Vector2(0, .5f), new Vector2(b * 51f, 0), new Vector2(48f, 20f));
+            var bt = MakeText("BT", btn.transform, brShort[b], 9, TextAnchor.MiddleCenter, ColIvory, FontStyle.Bold);
+            Stretch(bt.rectTransform);
+            branchBtnBgs[b] = bBg;
+            branchBtnTexts[b] = bt;
+            btn.onClick.AddListener(() =>
+            {
+                game.SetServiceBranch(brName);
+                scoreRankTitleTxt.text = game.RankTitle.ToUpperInvariant();
+                RefreshBranchPickerUI();
+            });
+        }
+        branchPickerRow.SetActive(false);
+
+        // Center Score + Inline Callsign Save
+        var heroDivL = MakeImage("HDivL", hero, spRect, new Color(1, 1, 1, .10f));
+        Anchor(heroDivL.rectTransform, new Vector2(0, .5f), new Vector2(0, .5f), new Vector2(.5f, .5f), new Vector2(378, -2), new Vector2(1, 86));
+
+        scoreFinalTxt = MakeText("FinalScore", hero, "0", 54, TextAnchor.MiddleLeft, ColBrass, FontStyle.Bold);
+        Anchor(scoreFinalTxt.rectTransform, new Vector2(0, .5f), new Vector2(0, .5f), new Vector2(0, .5f), new Vector2(398, -2), new Vector2(210, 74));
+
+        scoreTagInput = MakeCallsignInput("ScoreTagInput", hero, game.Callsign, val =>
         {
             game.SetCallsign(val, true);
-            RefreshScoreRows(game.GetTopEntries(game.RoundDuration), rankBgs, rankTexts, game.LastScoreRank);
+            RefreshDebriefTopTen();
         });
-        Anchor(scoreTagInput.GetComponent<RectTransform>(), new Vector2(.5f, 1), new Vector2(.5f, 1), new Vector2(0, 1), new Vector2(0, -144), new Vector2(92, 28));
+        Anchor(scoreTagInput.GetComponent<RectTransform>(), new Vector2(0, .5f), new Vector2(0, .5f), new Vector2(0, .5f), new Vector2(616, 12), new Vector2(88, 38));
 
-        var lbTitle = MakeText("LBTitle", card, "LOCAL TOP 5", 12, TextAnchor.UpperCenter, ColMuted, FontStyle.Bold);
-        Anchor(lbTitle.rectTransform, new Vector2(0, 1), new Vector2(1, 1), new Vector2(.5f, 1), new Vector2(0, -182), new Vector2(-28, 20));
-
-        for (int i = 0; i < 5; i++)
+        var saveBtn = MakeActionButton("SaveScoreBtn", hero, spBorderBox, ColBrass, ColIvory, out _);
+        Anchor(saveBtn.GetComponent<RectTransform>(), new Vector2(0, .5f), new Vector2(0, .5f), new Vector2(0, .5f), new Vector2(616, -28), new Vector2(88, 30));
+        saveBtn.onClick.AddListener(() =>
         {
-            var rowBg = MakeImage("Row" + i, card, spRect, new Color(.14f, .18f, .22f, .88f));
-            Anchor(rowBg.rectTransform, new Vector2(.5f, 1), new Vector2(.5f, 1), new Vector2(.5f, 1), new Vector2(0, -206 - i * 36), new Vector2(376, 30));
-            var rowTxt = MakeText("Txt", rowBg.transform, "", 16, TextAnchor.MiddleCenter, ColIvory, FontStyle.Bold);
-            Stretch(rowTxt.rectTransform);
-            rankBgs[i] = rowBg;
-            rankTexts[i] = rowTxt;
+            game.SetCallsign(scoreTagInput != null ? scoreTagInput.text : game.Callsign, true);
+            RefreshDebriefTopTen();
+            linkCopiedTxt.text = "CALLSIGN SAVED";
+            linkCopiedTimer = 2.4f;
+        });
+        var saveTxt = MakeText("SaveTxt", saveBtn.transform, "SAVE", 12, TextAnchor.MiddleCenter, ColGunmetalDark, FontStyle.Bold);
+        Stretch(saveTxt.rectTransform);
+
+        // Right Field Archetype Stamp
+        var heroDivR = MakeImage("HDivR", hero, spRect, new Color(1, 1, 1, .10f));
+        Anchor(heroDivR.rectTransform, new Vector2(1, .5f), new Vector2(1, .5f), new Vector2(.5f, .5f), new Vector2(-370, -2), new Vector2(1, 86));
+
+        var archEye = MakeText("ArchEye", hero, "WAR-HERO DESIGNATION", 11, TextAnchor.UpperRight, ColMuted, FontStyle.Bold);
+        Anchor(archEye.rectTransform, new Vector2(1, 1), new Vector2(1, 1), new Vector2(1, 1), new Vector2(-24, -26), new Vector2(320, 18));
+        styleNameTxt = MakeText("StyleName", hero, "MAID OF ORLEANS", 26, TextAnchor.MiddleRight, ColOliveAccent, FontStyle.Bold);
+        styleNameTxt.resizeTextForBestFit = true;
+        styleNameTxt.resizeTextMinSize = 16;
+        styleNameTxt.resizeTextMaxSize = 26;
+        Anchor(styleNameTxt.rectTransform, new Vector2(1, 1), new Vector2(1, 1), new Vector2(1, 1), new Vector2(-24, -48), new Vector2(332, 34));
+        styleDescTxt = MakeText("StyleDesc", hero, "Joan of Arc • France, 1429", 12, TextAnchor.LowerRight, ColIvory, FontStyle.Normal);
+        Anchor(styleDescTxt.rectTransform, new Vector2(1, 1), new Vector2(1, 1), new Vector2(1, 1), new Vector2(-24, -84), new Vector2(332, 22));
+
+        // ================= BOTTOM 3-COLUMN BENTO GRID =================
+        float gridY = -144f;
+        float gridH = 472f;
+
+        // CARD 1 (Left): COMBAT LOG — 2x3 stamped metric tiles + footer + field note
+        var logCard = MakeImage("CombatLogCard", wrap, spBorderBox, new Color(.10f, .11f, .08f, .95f));
+        logCard.type = Image.Type.Sliced;
+        Anchor(logCard.rectTransform, new Vector2(0, 1), new Vector2(0, 1), new Vector2(0, 1), new Vector2(0, gridY), new Vector2(436, gridH));
+
+        var logHdr = MakeText("LogHdr", logCard.transform, "COMBAT LOG", 14, TextAnchor.UpperLeft, ColBrass, FontStyle.Bold);
+        Anchor(logHdr.rectTransform, new Vector2(0, 1), new Vector2(1, 1), new Vector2(0, 1), new Vector2(20, -16), new Vector2(-40, 22));
+
+        string[] tileTitles = { "ACCURACY", "HEADSHOTS", "REACTION", "MAX COMBO", "HITS TAKEN", "STREAK BANK" };
+        for (int i = 0; i < 6; i++)
+        {
+            int col = i % 2;
+            int row = i / 2;
+            float tx = 18f + col * 204f;
+            float ty = -46f - row * 94f;
+            var tile = MakeImage("Tile" + i, logCard.transform, spBorderBox, new Color(.15f, .17f, .12f, .94f));
+            tile.type = Image.Type.Sliced;
+            Anchor(tile.rectTransform, new Vector2(0, 1), new Vector2(0, 1), new Vector2(0, 1), new Vector2(tx, ty), new Vector2(194, 84));
+
+            var tLbl = MakeText("TLbl", tile.transform, tileTitles[i], 10, TextAnchor.UpperLeft, ColMuted, FontStyle.Bold);
+            Anchor(tLbl.rectTransform, new Vector2(0, 1), new Vector2(1, 1), new Vector2(0, 1), new Vector2(12, -10), new Vector2(-60, 16));
+
+            var badge = MakeImage("BestPill", tile.transform, spRect, new Color(.84f, .66f, .34f, .28f));
+            Anchor(badge.rectTransform, new Vector2(1, 1), new Vector2(1, 1), new Vector2(1, 1), new Vector2(-8, -8), new Vector2(46, 16));
+            var bTxt = MakeText("BT", badge.transform, "BEST", 9, TextAnchor.MiddleCenter, ColBrass, FontStyle.Bold);
+            Stretch(bTxt.rectTransform);
+            badge.gameObject.SetActive(false);
+            statBadges[i] = badge.gameObject;
+
+            var tVal = MakeText("TVal", tile.transform, "-", 26, TextAnchor.MiddleLeft, ColIvory, FontStyle.Bold);
+            Anchor(tVal.rectTransform, new Vector2(0, .5f), new Vector2(1, .5f), new Vector2(0, .5f), new Vector2(12, -2), new Vector2(-24, 34));
+            statValTexts[i] = tVal;
+
+            var tSub = MakeText("TSub", tile.transform, "", 11, TextAnchor.LowerLeft, ColOliveAccent, FontStyle.Normal);
+            Anchor(tSub.rectTransform, new Vector2(0, 0), new Vector2(1, 0), new Vector2(0, 0), new Vector2(12, 8), new Vector2(-24, 16));
+            statSubTexts[i] = tSub;
         }
 
-        var replayBtn = MakeActionButton("ReplayBtn", card, spAngledLeft, ColBrass, ColIvory, out _);
-        Anchor(replayBtn.GetComponent<RectTransform>(), new Vector2(.5f, 0), new Vector2(.5f, 0), new Vector2(1, 0), new Vector2(-8, 46), new Vector2(190, 56));
+        statFooterTxt = MakeText("FooterStats", logCard.transform, "TARGETS: 0 / 9   •   ARMOR CRACKED: 0", 12, TextAnchor.MiddleCenter, ColIvory, FontStyle.Bold);
+        Anchor(statFooterTxt.rectTransform, new Vector2(0, 1), new Vector2(1, 1), new Vector2(.5f, 1), new Vector2(0, -334), new Vector2(-36, 26));
+
+        var noteBox = MakeImage("FieldNote", logCard.transform, spBorderBox, new Color(.18f, .21f, .14f, .92f));
+        noteBox.type = Image.Type.Sliced;
+        Anchor(noteBox.rectTransform, new Vector2(.5f, 0), new Vector2(.5f, 0), new Vector2(.5f, 0), new Vector2(0, 16), new Vector2(400, 84));
+        var noteLbl = MakeText("NoteLbl", noteBox.transform, "AFTER-ACTION NOTE", 10, TextAnchor.UpperLeft, ColOliveAccent, FontStyle.Bold);
+        Anchor(noteLbl.rectTransform, new Vector2(0, 1), new Vector2(1, 1), new Vector2(0, 1), new Vector2(14, -10), new Vector2(-28, 16));
+        scoreTipTxt = MakeText("TipTxt", noteBox.transform, "", 13, TextAnchor.MiddleLeft, ColIvory, FontStyle.Normal);
+        Anchor(scoreTipTxt.rectTransform, new Vector2(0, 0), new Vector2(1, 1), new Vector2(.5f, .5f), new Vector2(0, -8), new Vector2(-28, -26));
+
+        // CARD 2 (Middle): FIELD RATINGS (10-seg slanted bars matching gameplay HUD!) + Stacked Orders
+        var midCard = MakeImage("RatingsCard", wrap, spBorderBox, new Color(.10f, .11f, .08f, .95f));
+        midCard.type = Image.Type.Sliced;
+        Anchor(midCard.rectTransform, new Vector2(0, 1), new Vector2(0, 1), new Vector2(0, 1), new Vector2(452, gridY), new Vector2(312, gridH));
+
+        var ratHdr = MakeText("RatHdr", midCard.transform, "FIELD RATINGS", 14, TextAnchor.UpperLeft, ColBrass, FontStyle.Bold);
+        Anchor(ratHdr.rectTransform, new Vector2(0, 1), new Vector2(1, 1), new Vector2(0, 1), new Vector2(20, -16), new Vector2(-40, 22));
+
+        string[] rLabels = { "AIM", "SPEED", "NERVE" };
+        for (int i = 0; i < 3; i++)
+        {
+            float ry = -56f - i * 62f;
+            var rLbl = MakeText("RLbl" + i, midCard.transform, rLabels[i], 12, TextAnchor.UpperLeft, ColIvory, FontStyle.Bold);
+            Anchor(rLbl.rectTransform, new Vector2(0, 1), new Vector2(0, 1), new Vector2(0, 1), new Vector2(20, ry), new Vector2(120, 18));
+            var rVal = MakeText("RVal" + i, midCard.transform, "0", 14, TextAnchor.UpperRight, ColOliveAccent, FontStyle.Bold);
+            Anchor(rVal.rectTransform, new Vector2(1, 1), new Vector2(1, 1), new Vector2(1, 1), new Vector2(-20, ry), new Vector2(60, 18));
+            styleBarVals[i] = rVal;
+
+            styleSegs[i] = new Image[10];
+            var holder = new GameObject("SegHolder" + i, typeof(RectTransform)).GetComponent<RectTransform>();
+            holder.SetParent(midCard.transform, false);
+            Anchor(holder, new Vector2(0, 1), new Vector2(1, 1), new Vector2(0, 1), new Vector2(20, ry - 22), new Vector2(-40, 24));
+            CreateSlantedSegments(holder, 10, true, new Vector2(0, 0), 268f, 20f, ColOliveAccent, styleSegs[i]);
+        }
+
+        var midDiv = MakeImage("MidDiv", midCard.transform, spRect, new Color(1, 1, 1, .10f));
+        Anchor(midDiv.rectTransform, new Vector2(0, 1), new Vector2(1, 1), new Vector2(.5f, 1), new Vector2(0, -248), new Vector2(-40, 1));
+
+        // Vertical action button stack
+        var replayBtn = MakeActionButton("ReplayBtn", midCard.transform, spAngledSym, ColBrass, ColIvory, out _);
+        Anchor(replayBtn.GetComponent<RectTransform>(), new Vector2(.5f, 1), new Vector2(.5f, 1), new Vector2(.5f, 1), new Vector2(0, -268), new Vector2(272, 48));
         replayBtn.onClick.AddListener(() =>
         {
             if (Mathf.RoundToInt(game.RoundDuration) == Mathf.RoundToInt(DontBite.BoothSeconds)) game.StartBooth();
             else game.StartCompetitive();
         });
-        var replayTxt = MakeText("ReplayTxt", replayBtn.transform, "PLAY AGAIN", 16, TextAnchor.MiddleCenter, ColGunmetalDark, FontStyle.Bold);
+        var replayTxt = MakeText("ReplayTxt", replayBtn.transform, "DEPLOY AGAIN", 16, TextAnchor.MiddleCenter, ColGunmetalDark, FontStyle.Bold);
         Stretch(replayTxt.rectTransform);
 
-        var modesBtn = MakeActionButton("ModesBtn", card, spAngledRight, ColTeal, ColIvory, out _);
-        Anchor(modesBtn.GetComponent<RectTransform>(), new Vector2(.5f, 0), new Vector2(.5f, 0), new Vector2(0, 0), new Vector2(8, 46), new Vector2(190, 56));
-        modesBtn.onClick.AddListener(() => game.ReturnToAttract());
-        var modesTxt = MakeText("ModesTxt", modesBtn.transform, "MODES", 16, TextAnchor.MiddleCenter, ColIvory, FontStyle.Bold);
-        Stretch(modesTxt.rectTransform);
+        var titleBtn = MakeActionButton("ModesBtn", midCard.transform, spBorderBox, new Color(.17f, .20f, .14f, .96f), ColSteel, out _);
+        Anchor(titleBtn.GetComponent<RectTransform>(), new Vector2(.5f, 1), new Vector2(.5f, 1), new Vector2(.5f, 1), new Vector2(0, -326), new Vector2(272, 42));
+        titleBtn.onClick.AddListener(() => game.ReturnToAttract());
+        var titleTxt = MakeText("ModesTxt", titleBtn.transform, "BASE / MODES", 14, TextAnchor.MiddleCenter, ColIvory, FontStyle.Bold);
+        Stretch(titleTxt.rectTransform);
 
-        scoreCountdownTxt = MakeText("AutoReset", card, "Returning in 10s", 12, TextAnchor.LowerCenter, ColMuted, FontStyle.Normal);
-        Anchor(scoreCountdownTxt.rectTransform, new Vector2(0, 0), new Vector2(1, 0), new Vector2(.5f, 0), new Vector2(0, 18), new Vector2(-40, 20));
+        var chalBtn = MakeActionButton("ChallengeBtn", midCard.transform, spBorderBox, new Color(.22f, .28f, .16f, .96f), ColOliveAccent, out _);
+        Anchor(chalBtn.GetComponent<RectTransform>(), new Vector2(.5f, 1), new Vector2(.5f, 1), new Vector2(.5f, 1), new Vector2(0, -378), new Vector2(272, 40));
+        chalBtn.onClick.AddListener(() =>
+        {
+            game.CopyChallengeText();
+            pauseAutoReturn = true;
+            linkCopiedTxt.text = "CHALLENGE LINK COPIED";
+            linkCopiedTimer = 3.2f;
+        });
+        var chalTxt = MakeText("ChalTxt", chalBtn.transform, "CHALLENGE YOUR COMRADE", 12, TextAnchor.MiddleCenter, ColIvory, FontStyle.Bold);
+        Stretch(chalTxt.rectTransform);
 
-        var autoTrack = MakeImage("AutoTrack", card, spRect, new Color(1, 1, 1, .12f));
-        Anchor(autoTrack.rectTransform, new Vector2(.5f, 0), new Vector2(.5f, 0), new Vector2(.5f, 0), new Vector2(0, 10), new Vector2(360, 4));
+        linkCopiedTxt = MakeText("CopiedTxt", midCard.transform, "", 11, TextAnchor.MiddleCenter, ColOliveAccent, FontStyle.Bold);
+        Anchor(linkCopiedTxt.rectTransform, new Vector2(0, 0), new Vector2(1, 0), new Vector2(.5f, 0), new Vector2(0, 34), new Vector2(-24, 16));
+
+        scoreCountdownTxt = MakeText("AutoReset", midCard.transform, "Title in 25s", 11, TextAnchor.MiddleCenter, ColMuted, FontStyle.Normal);
+        Anchor(scoreCountdownTxt.rectTransform, new Vector2(0, 0), new Vector2(1, 0), new Vector2(.5f, 0), new Vector2(0, 16), new Vector2(-24, 16));
+        var autoTrack = MakeImage("AutoTrack", midCard.transform, spRect, new Color(1, 1, 1, .12f));
+        Anchor(autoTrack.rectTransform, new Vector2(.5f, 0), new Vector2(.5f, 0), new Vector2(.5f, 0), new Vector2(0, 10), new Vector2(268, 3));
         scoreAutoBar = MakeImage("AutoFill", autoTrack.transform, spRect, ColBrass);
         Stretch(scoreAutoBar.rectTransform);
         scoreAutoBar.rectTransform.pivot = new Vector2(0, .5f);
+
+        // CARD 3 (Right): UNIT ROSTER — Featured #1 CO Banner + Rows #2-#10
+        var rosterCard = MakeImage("RosterCard", wrap, spBorderBox, new Color(.10f, .11f, .08f, .95f));
+        rosterCard.type = Image.Type.Sliced;
+        Anchor(rosterCard.rectTransform, new Vector2(1, 1), new Vector2(1, 1), new Vector2(1, 1), new Vector2(0, gridY), new Vector2(340, gridH));
+
+        var rosHdr = MakeText("RosHdr", rosterCard.transform, "UNIT ROSTER  •  TOP 10", 14, TextAnchor.UpperLeft, ColBrass, FontStyle.Bold);
+        Anchor(rosHdr.rectTransform, new Vector2(0, 1), new Vector2(1, 1), new Vector2(0, 1), new Vector2(20, -16), new Vector2(-40, 22));
+
+        // Featured #1 Leader Banner
+        var coBanner = MakePanel("LeaderBanner", rosterCard.transform, spBorderBox, new Color(.24f, .21f, .12f, .96f), ColBrass);
+        Anchor(coBanner, new Vector2(.5f, 1), new Vector2(.5f, 1), new Vector2(.5f, 1), new Vector2(0, -48), new Vector2(304, 58));
+        var coLbl = MakeText("COLbl", coBanner, "#1  SQUAD LEADER", 10, TextAnchor.UpperLeft, ColBrass, FontStyle.Bold);
+        Anchor(coLbl.rectTransform, new Vector2(0, 1), new Vector2(1, 1), new Vector2(0, 1), new Vector2(12, -8), new Vector2(-24, 14));
+        scoreChampionTagTxt = MakeText("COTag", coBanner, "---", 22, TextAnchor.LowerLeft, ColIvory, FontStyle.Bold);
+        Anchor(scoreChampionTagTxt.rectTransform, new Vector2(0, 0), new Vector2(.5f, 1), new Vector2(0, 0), new Vector2(12, 8), new Vector2(0, -24));
+        scoreChampionScoreTxt = MakeText("COScore", coBanner, "0", 22, TextAnchor.LowerRight, ColBrass, FontStyle.Bold);
+        Anchor(scoreChampionScoreTxt.rectTransform, new Vector2(.5f, 0), new Vector2(1, 1), new Vector2(1, 0), new Vector2(-12, 8), new Vector2(0, -24));
+        rankBgs[0] = coBanner.GetComponent<Image>();
+        rankTexts[0] = coLbl;
+        rankTagTexts[0] = scoreChampionTagTxt;
+        rankScoreTexts[0] = scoreChampionScoreTxt;
+
+        // Rows #2 through #10
+        for (int i = 1; i < 10; i++)
+        {
+            float ry = -118f - (i - 1) * 37f;
+            var rowBg = MakeImage("Row" + i, rosterCard.transform, spRect, new Color(.14f, .16f, .12f, .55f));
+            Anchor(rowBg.rectTransform, new Vector2(0, 1), new Vector2(1, 1), new Vector2(0, 1), new Vector2(18, ry), new Vector2(-36, 31));
+
+            var numTxt = MakeText("Num", rowBg.transform, "#" + (i + 1), 12, TextAnchor.MiddleLeft, ColMuted, FontStyle.Bold);
+            Anchor(numTxt.rectTransform, new Vector2(0, 0), new Vector2(0, 1), new Vector2(0, .5f), new Vector2(10, 0), new Vector2(36, 0));
+
+            var tagTxt = MakeText("Tag", rowBg.transform, "---", 14, TextAnchor.MiddleLeft, ColIvory, FontStyle.Bold);
+            Anchor(tagTxt.rectTransform, new Vector2(0, 0), new Vector2(0, 1), new Vector2(0, .5f), new Vector2(52, 0), new Vector2(90, 0));
+
+            var scTxt = MakeText("Score", rowBg.transform, "0", 14, TextAnchor.MiddleRight, ColIvory, FontStyle.Bold);
+            Anchor(scTxt.rectTransform, new Vector2(1, 0), new Vector2(1, 1), new Vector2(1, .5f), new Vector2(-10, 0), new Vector2(120, 0));
+
+            rankBgs[i] = rowBg;
+            rankTexts[i] = numTxt;
+            rankTagTexts[i] = tagTxt;
+            rankScoreTexts[i] = scTxt;
+        }
+    }
+
+    void RefreshDebriefTopTen()
+    {
+        var entries = game.GetTopEntries(game.RoundDuration);
+        int highlight = game.LastScoreRank;
+
+        bool hasLeader = entries != null && entries.Count > 0;
+        scoreChampionTagTxt.text = hasLeader ? entries[0].tag : "---";
+        scoreChampionScoreTxt.text = hasLeader ? entries[0].score.ToString("N0") : "0";
+        scoreChampionTagTxt.color = highlight == 0 ? ColBrass : (hasLeader ? ColIvory : ColMuted);
+
+        for (int i = 1; i < 10; i++)
+        {
+            bool has = entries != null && i < entries.Count;
+            bool isCur = has && i == highlight;
+            rankBgs[i].color = isCur ? new Color(.84f, .66f, .34f, .28f) : new Color(.14f, .16f, .12f, .55f);
+            rankTexts[i].color = isCur ? ColBrass : ColMuted;
+            rankTagTexts[i].color = isCur ? ColBrass : (has ? ColIvory : ColMuted);
+            rankScoreTexts[i].color = isCur ? ColBrass : (has ? ColIvory : ColMuted);
+            rankTagTexts[i].text = has ? entries[i].tag : "---";
+            rankScoreTexts[i].text = has ? entries[i].score.ToString("N0") : "0";
+        }
+    }
+
+    void RefreshBranchPickerUI()
+    {
+        for (int b = 0; b < 5; b++)
+        {
+            bool active = game.ServiceBranch == DontBite.ServiceBranches[b];
+            branchBtnBgs[b].color = active ? ColBrass : new Color(.18f, .21f, .14f, .95f);
+            branchBtnTexts[b].color = active ? ColGunmetalDark : ColIvory;
+        }
+    }
+
+    void SetStatTile(int idx, string bigVal, string subVal, bool isRecord)
+    {
+        statValTexts[idx].text = bigVal;
+        statSubTexts[idx].text = subVal;
+        statBadges[idx].SetActive(isRecord);
     }
 
     void CreateSlantedSegments(Transform parent, int count, bool leanRight, Vector2 start, float totalWidth, float height, Color fillColor, Image[] target)
@@ -975,7 +1518,8 @@ public class FrontHud : MonoBehaviour
         if (fc || bm || st != DontBite.GameState.Play)
         {
             if (crosshairRoot != null) crosshairRoot.gameObject.SetActive(false);
-            if (enemyWorldBar != null) enemyWorldBar.gameObject.SetActive(false);
+            for (int b = 0; b < enemyBars.Length; b++)
+                if (enemyBars[b] != null && enemyBars[b].root != null) enemyBars[b].root.gameObject.SetActive(false);
             if (dangerTxt != null) dangerTxt.gameObject.SetActive(false);
             // Fade out any lingering hit/streak popups cleanly when the round ends!
             while (game.TryDequeuePopup(out _)) { }
@@ -993,25 +1537,73 @@ public class FrontHud : MonoBehaviour
         {
             var b75 = game.GetTopEntries(DontBite.BoothSeconds);
             var b150 = game.GetTopEntries(DontBite.CompetitiveSeconds);
-            string s75 = b75.Count > 0 ? $"{b75[0].tag} {b75[0].score:N0}" : "—";
-            string s150 = b150.Count > 0 ? $"{b150[0].tag} {b150[0].score:N0}" : "—";
+            string s75 = b75.Count > 0 ? $"{b75[0].tag} {b75[0].score:N0}" : "-";
+            string s150 = b150.Count > 0 ? $"{b150[0].tag} {b150[0].score:N0}" : "-";
             attractBestTxt.text = $"BEST  75s: {s75}   150s: {s150}";
             if (attractTagInput != null && !attractTagInput.isFocused)
                 attractTagInput.SetTextWithoutNotify(game.Callsign);
         }
         else if (st == DontBite.GameState.Score)
         {
+            pauseAutoReturn = false;
+            linkCopiedTimer = 0f;
+            if (linkCopiedTxt != null) linkCopiedTxt.text = "";
             bool isBooth = Mathf.RoundToInt(game.RoundDuration) == Mathf.RoundToInt(DontBite.BoothSeconds);
-            string modeLabel = isBooth ? "75s BOOTH" : "150s COMPETITIVE";
-            scoreModeTxt.text = game.ClearedAll ? $"ALL {game.TotalEnemies} CLEARED!  •  {modeLabel}" : $"TIME UP  •  {modeLabel}";
+            string modeLabel = isBooth ? "BOOTH 1:15" : "COMPETITIVE 2:30";
+            scoreModeTxt.text = game.ClearedAll ? $"OPERATION CLEARED  •  {modeLabel}" : $"TIME EXPIRED  •  {modeLabel}";
             scoreFinalTxt.text = game.Score.ToString("N0");
-            if (game.ClearedAll)
-                scoreBreakdownTxt.text = $"Elims: {game.BaseScore - game.StreakBonusTotal:N0}  •  Streak: +{game.StreakBonusTotal:N0} (Best {game.BestStreak})  •  Speed: +{game.SpeedBonus:N0}\nCleared in {game.ClearTime:0.0}s ({game.TimeLeft:0.0}s saved × {game.ActiveSpeedBonusPerSec} pts/s)";
-            else
-                scoreBreakdownTxt.text = $"Down: {game.EliminatedCount}/{game.TotalEnemies}  •  Streak Bonus: +{game.StreakBonusTotal:N0} (Best {game.BestStreak})\nTime expired — no speed bonus";
+            scoreRankLetterTxt.text = game.RankLetter;
+            scoreRankTitleTxt.text = game.RankTitle.ToUpperInvariant();
+            if (scoreRankBadgeImg != null)
+            {
+                int ri = Mathf.Clamp(game.RankBadgeIndex, 0, spRankBadges.Length - 1);
+                scoreRankBadgeImg.sprite = spRankBadges[ri];
+                scoreRankStampBg.color = ri >= 8 ? new Color(.30f, .25f, .11f, .96f) : (ri >= 5 ? new Color(.25f, .23f, .13f, .96f) : new Color(.22f, .28f, .16f, .96f));
+            }
+            if (branchPickerRow != null)
+            {
+                branchPickerRow.SetActive(game.CanChooseServiceBranch);
+                if (game.CanChooseServiceBranch) RefreshBranchPickerUI();
+            }
+            scoreTipTxt.text = game.CoachingTip;
 
+            string accVal = game.ShotsFired > 0 ? $"{game.AccuracyPct}%" : "0%";
+            string accSub = $"{game.ShotsHit} of {game.ShotsFired} shots";
+            string rtVal = game.AvgReaction > 0f ? $"{game.AvgReaction:0.00}s" : "--";
+            string rtSub = game.BestReaction > 0f ? $"best {game.BestReaction:0.00}s" : "no hits yet";
+            string comboVal = game.BestStreak > 0 ? $"{game.BestStreak}x" : "0x";
+            string hitsSub = game.HitsTaken > 0 ? $"-{Mathf.RoundToInt(game.TimeLostToHits)}s lost" : "untouched";
+            string sbVal = game.StreakBonusTotal > 0 ? $"+{game.StreakBonusTotal:N0}" : "0";
+            string sbSub = game.StreakBonusTotal > 0 ? "kept to end" : "broken";
+
+            SetStatTile(0, accVal, accSub, game.RecAccuracy);
+            SetStatTile(1, game.Headshots.ToString(), "critical hits", game.RecHeadshots);
+            SetStatTile(2, rtVal, rtSub, game.RecReaction);
+            SetStatTile(3, comboVal, "in a row", game.RecCombo);
+            SetStatTile(4, game.HitsTaken.ToString(), hitsSub, false);
+            SetStatTile(5, sbVal, sbSub, false);
+            statFooterTxt.text = $"TARGETS: {game.EliminatedCount} / {game.TotalEnemies}   •   ARMOR CRACKED: {game.ArmorCracked}";
+
+            scoreChampionPromptTxt.text = game.IsNewChampion
+                ? "NEW LEADER — SIGN CALLSIGN"
+                : "SAVE CALLSIGN TO ROSTER";
             if (scoreTagInput != null) scoreTagInput.SetTextWithoutNotify(game.Callsign);
-            RefreshScoreRows(game.GetTopEntries(game.RoundDuration), rankBgs, rankTexts, game.LastScoreRank);
+            RefreshDebriefTopTen();
+
+            styleNameTxt.text = game.PlayStyleName.ToUpperInvariant();
+            styleDescTxt.text = game.PlayStyleDesc;
+            int[] bars = { game.StyleAim, game.StyleSpeed, game.StyleNerve };
+            for (int i = 0; i < 3; i++)
+            {
+                styleBarVals[i].text = bars[i].ToString();
+                int filled = Mathf.RoundToInt(bars[i] / 10f);
+                for (int s = 0; s < 10; s++)
+                {
+                    styleSegs[i][s].color = s < filled
+                        ? (bars[i] >= 80 ? ColBrass : ColOliveAccent)
+                        : new Color(1, 1, 1, .08f);
+                }
+            }
         }
     }
 
@@ -1032,9 +1624,10 @@ public class FrontHud : MonoBehaviour
         float dmg = Mathf.Clamp01(game.DamagePulse);
         float near = Mathf.Clamp01(game.NearMissPulse);
         float kill = Mathf.Clamp01(game.KillPulse);
-        Color edgeCol = new Color(.95f, .44f, .10f, near * .30f);
-        if (kill > near) edgeCol = new Color(1f, .80f, .24f, kill * .34f);
-        if (dmg > Mathf.Max(near, kill)) edgeCol = new Color(.88f, .09f, .05f, dmg * .55f);
+        // Subtle gritty mud/soot edge vignette during suppression & hits
+        Color edgeCol = new Color(.48f, .32f, .18f, near * .38f);
+        if (kill > near) edgeCol = new Color(.84f, .64f, .26f, kill * .34f);
+        if (dmg > Mathf.Max(near, kill)) edgeCol = new Color(.56f, .10f, .07f, dmg * .62f);
         damageEdge.color = edgeCol;
 
         var keys = Keyboard.current;
@@ -1078,14 +1671,20 @@ public class FrontHud : MonoBehaviour
         }
         if (game.CurrentState == DontBite.GameState.Score)
         {
-            // Pause auto-return countdown while player is typing their initials!
-            if (scoreTagInput != null && scoreTagInput.isFocused)
+            if (linkCopiedTimer > 0f)
             {
-                scoreCountdownTxt.text = "Editing callsign… press Enter when done";
+                linkCopiedTimer -= dt;
+                if (linkCopiedTimer <= 0f && linkCopiedTxt != null) linkCopiedTxt.text = "";
+            }
+            // Pause auto-return countdown while player is typing or sharing a challenge link!
+            if ((scoreTagInput != null && scoreTagInput.isFocused) || pauseAutoReturn)
+            {
+                scoreCountdownTxt.text = pauseAutoReturn ? "Ready — click Play again or Title" : "Editing initials… press Enter when done";
                 return;
             }
-            float rem = Mathf.Clamp01(1f - game.ScoreElapsed / 10f);
-            scoreCountdownTxt.text = $"Returning to title in {Mathf.CeilToInt(10f - game.ScoreElapsed)}s";
+            float maxWait = 25f;
+            float rem = Mathf.Clamp01(1f - game.ScoreElapsed / maxWait);
+            scoreCountdownTxt.text = $"Title screen in {Mathf.CeilToInt(maxWait - game.ScoreElapsed)}s";
             scoreAutoBar.rectTransform.localScale = new Vector3(rem, 1f, 1f);
             return;
         }
@@ -1204,7 +1803,7 @@ public class FrontHud : MonoBehaviour
 
         // Zoom button state
         zoomLabel.text = game.IsZoomed ? "Zoom Out" : "Zoom (Z)";
-        zoomBtnBg.color = game.IsZoomed ? new Color(.72f, .92f, 1f, 1f) : new Color(1f, 1f, 1f, .9f);
+        zoomBtnBg.color = game.IsZoomed ? new Color(.82f, .90f, .70f, 1f) : new Color(1f, 1f, 1f, .9f);
 
         // Mobile Duck/Peek button icon state
         if (duckBtnTxt != null)
@@ -1213,7 +1812,7 @@ public class FrontHud : MonoBehaviour
             duckBtnBg.color = game.IsDucking ? new Color(.91f, .67f, .30f, .92f) : Color.white;
         }
 
-        // Crosshair follows pointer in canvas space, hidden cleanly when ducked behind cover
+        // Dynamic 1940s crosshair (expands on move/suppression, tightens on Zoom Z, flashes on impact!)
         bool showCross = !game.IsDucking;
         crosshairRoot.gameObject.SetActive(showCross);
         if (showCross && RectTransformUtility.ScreenPointToLocalPointInRectangle(
@@ -1221,6 +1820,25 @@ public class FrontHud : MonoBehaviour
         {
             Rect cr = canvas.GetComponent<RectTransform>().rect;
             crosshairRoot.anchoredPosition = new Vector2(localAim.x - cr.xMin, localAim.y - cr.yMin);
+
+            float targetSpread = 11f;
+            if (game.IsZoomed) targetSpread = 6.5f;
+            else
+            {
+                targetSpread += game.MoveSpeedNormalized * 7.5f;
+                if (game.IsDangerTelegraph) targetSpread += 5.5f;
+                if (game.IsStaggered || game.DamagePulse > .05f) targetSpread += 9f * Mathf.Max(game.DamagePulse, game.IsStaggered ? 1f : 0f);
+            }
+            crossSpreadSmooth = Mathf.Lerp(crossSpreadSmooth, targetSpread, 1f - Mathf.Exp(-14f * dt));
+            Vector2[] dDirs = { Vector2.up, Vector2.down, Vector2.left, Vector2.right };
+            Color tkCol = game.HitMarkerTimer > .05f
+                ? (game.HitMarkerCrit ? new Color(.95f, .28f, .20f, .96f) : ColBrass)
+                : (game.IsDangerTelegraph ? Color.Lerp(ColIvory, ColAmber, Mathf.PingPong(Time.unscaledTime * 10f, 1f)) : new Color(ColIvory.r, ColIvory.g, ColIvory.b, .90f));
+            for (int i = 0; i < 4; i++)
+            {
+                crosshairTicks[i].rectTransform.anchoredPosition = dDirs[i] * crossSpreadSmooth;
+                crosshairTicks[i].color = tkCol;
+            }
         }
 
         // Sharp X hit-marker (white body hit / bright red headshot crit)
@@ -1233,26 +1851,32 @@ public class FrontHud : MonoBehaviour
             for (int i = 0; i < 4; i++) hitMarkerTicks[i].color = hmCol;
         }
 
-        // Overhead world-projected enemy health bar
-        if (game.TryGetEnemyBarScreenPos(out Vector2 eSp) && RectTransformUtility.ScreenPointToLocalPointInRectangle(
-            canvas.GetComponent<RectTransform>(), eSp, null, out Vector2 localE))
+        // Overhead world-projected enemy bars for EVERY currently popped lane (up to 3 simultaneously!)
+        game.GetVisibleEnemyStates(visibleBarBuffer);
+        Rect barCr = canvas.GetComponent<RectTransform>().rect;
+        for (int b = 0; b < enemyBars.Length; b++)
         {
-            Rect cr = canvas.GetComponent<RectTransform>().rect;
-            enemyWorldBar.gameObject.SetActive(true);
-            enemyWorldBar.anchoredPosition = new Vector2(localE.x - cr.xMin, localE.y - cr.yMin);
-            float eFrac = Mathf.Clamp01(game.EnemyHealth / (float)game.ActiveEnemyMaxHp);
-            enemyWorldFill.fillAmount = eFrac;
-            enemyWorldFill.color = eFrac > .5f ? ColGreen : ColRed;
-            if (enemyArmorTxt != null) enemyArmorTxt.gameObject.SetActive(game.ActiveEnemyHasArmor);
-            if (enemyChevronTxt != null)
+            var slot = enemyBars[b];
+            if (b < visibleBarBuffer.Count && RectTransformUtility.ScreenPointToLocalPointInRectangle(
+                canvas.GetComponent<RectTransform>(), visibleBarBuffer[b].screenPos, null, out Vector2 localE))
             {
-                bool danger = game.IsDangerTelegraph;
-                enemyChevronTxt.text = danger ? "▼ !" : "▼";
-                enemyChevronTxt.color = danger ? Color.Lerp(ColRed, ColAmber, Mathf.PingPong(Time.unscaledTime * 12f, 1f)) : ColBrass;
-                enemyChevronTxt.rectTransform.anchoredPosition = new Vector2(0f, 5f + Mathf.Sin(Time.unscaledTime * 9f) * 3.5f);
+                var info = visibleBarBuffer[b];
+                slot.root.gameObject.SetActive(true);
+                slot.root.anchoredPosition = new Vector2(localE.x - barCr.xMin, localE.y - barCr.yMin);
+                slot.fill.fillAmount = info.hpFrac;
+                slot.fill.color = info.isFake ? ColMuted : (info.hpFrac > .5f ? ColGreen : ColRed);
+                slot.armor.gameObject.SetActive(info.hasArmor && !info.isFake);
+                slot.chevron.text = info.isDanger ? "▼ !" : (info.isFake ? "•" : "▼");
+                slot.chevron.color = info.isDanger
+                    ? Color.Lerp(ColRed, ColAmber, Mathf.PingPong(Time.unscaledTime * 12f, 1f))
+                    : (info.isFake ? ColMuted : ColBrass);
+                slot.chevron.rectTransform.anchoredPosition = new Vector2(0f, 5f + Mathf.Sin(Time.unscaledTime * 9f + b * 1.4f) * 3.5f);
+            }
+            else
+            {
+                slot.root.gameObject.SetActive(false);
             }
         }
-        else enemyWorldBar.gameObject.SetActive(false);
 
         // Danger telegraph pulse right before enemy suppression shot
         bool warn = game.IsDangerTelegraph;

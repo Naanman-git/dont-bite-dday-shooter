@@ -22,5 +22,22 @@ mergeInto(LibraryManager.library, {
     } catch (err) {
       return 0;
     }
+  },
+  BoothCopyText: function (strPtr) {
+    try {
+      var text = UTF8ToString(strPtr);
+      if (navigator && navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text).catch(function () {});
+        return;
+      }
+      var ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      try { document.execCommand('copy'); } catch (e) {}
+      document.body.removeChild(ta);
+    } catch (err) {}
   }
 });
